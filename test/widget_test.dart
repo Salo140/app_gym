@@ -129,6 +129,76 @@ void main() {
     expect(attempts, 2);
   });
 
+  testWidgets('carga solo los ejercicios seleccionados de un plan guardado', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = WorkoutRepository(
+      localDataSource: _PlansDataSource(
+        (_) async => [
+          SavedWorkoutPlan(
+            id: 'plan-strength',
+            ownerId: 'user-1',
+            plan: const WorkoutPlan(
+              name: 'Fuerza personalizada',
+              goal: 'Fuerza',
+              days: 3,
+              exerciseIds: ['strength-row'],
+            ),
+            createdAt: DateTime.utc(2026, 11, 28),
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(_entrenarApp(repository));
+    await tester.pump();
+    await tester.pump();
+    await tester.ensureVisible(find.text('Fuerza personalizada'));
+    await tester.tap(find.text('Fuerza personalizada'));
+    await tester.pump();
+
+    expect(find.text('Rutina de Fuerza'), findsOneWidget);
+    expect(find.text('Remo con barra'), findsWidgets);
+    expect(find.text('Press de banca con barra'), findsNothing);
+    expect(find.text('Sentadilla trasera con barra'), findsNothing);
+    expect(find.text('Ejercicio 1 de 1'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('carga la rutina completa de un plan antiguo', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repository = WorkoutRepository(
+      localDataSource: _PlansDataSource(
+        (_) async => [
+          SavedWorkoutPlan(
+            id: 'legacy-plan',
+            ownerId: 'user-1',
+            plan: const WorkoutPlan(
+              name: 'Plan anterior',
+              goal: 'Masa muscular',
+              days: 3,
+            ),
+            createdAt: DateTime.utc(2026, 11, 20),
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(_entrenarApp(repository));
+    await tester.pump();
+    await tester.pump();
+    await tester.ensureVisible(find.text('Plan anterior'));
+    await tester.tap(find.text('Plan anterior'));
+    await tester.pump();
+
+    expect(find.text('Rutina de Hipertrofia'), findsOneWidget);
+    expect(find.text('Ejercicio 1 de 6'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
   testWidgets('muestra el detalle de una categoria', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -176,17 +246,64 @@ void main() {
     expect(find.text('Resumen del plan'), findsNothing);
   });
 
+  testWidgets('el resumen conserva solo los ejercicios marcados', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const MaterialApp(home: PlanFormScreen()));
+
+    await tester.enterText(find.byType(TextFormField), 'Plan personalizado');
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fuerza').last);
+    await tester.pumpAndSettle();
+
+    final exerciseTiles = tester.widgetList<CheckboxListTile>(
+      find.byType(CheckboxListTile),
+    );
+    expect(exerciseTiles, hasLength(5));
+    expect(exerciseTiles.every((tile) => tile.value == true), isTrue);
+
+    await tester.tap(
+      find.widgetWithText(CheckboxListTile, 'Press de banca con barra'),
+    );
+    await tester.pump();
+    await tester.tap(find.byType(DropdownButtonFormField<int>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3 dias').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Ver resumen'));
+    await tester.tap(find.text('Ver resumen'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ejercicios del plan'), findsOneWidget);
+    expect(find.text('4 ejercicios'), findsOneWidget);
+    expect(find.text('Press de banca con barra'), findsNothing);
+    expect(
+      find.text('Sentadilla trasera con barra · 4 series'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('el resumen recibe los datos del plan', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: PlanSummaryScreen(
-          plan: WorkoutPlan(name: 'Plan fuerza', goal: 'Fuerza', days: 3),
+          plan: WorkoutPlan(
+            name: 'Plan fuerza',
+            goal: 'Fuerza',
+            days: 3,
+            exerciseIds: ['strength-row'],
+          ),
         ),
       ),
     );
 
     expect(find.text('Plan fuerza'), findsOneWidget);
     expect(find.text('3 dias/semana'), findsOneWidget);
+    expect(find.text('Remo con barra · 4 series'), findsOneWidget);
+    expect(find.text('Press de banca con barra · 4 series'), findsNothing);
   });
 }
 

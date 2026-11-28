@@ -177,31 +177,68 @@ class _EntrenarViewState extends State<EntrenarView> {
 
   Future<void> _selectWorkoutGoal(String goal) async {
     if (goal == _selectedGoal) return;
-    if (_completedSetCount > 0) {
-      final discardProgress = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Cambiar objetivo'),
-          content: const Text(
-            'Cambiar la rutina borrará las series registradas en esta sesión. '
-            '¿Quieres continuar?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Cambiar rutina'),
-            ),
-          ],
-        ),
-      );
-      if (discardProgress != true || !mounted) return;
+    if (!await _confirmRoutineChange() || !mounted) return;
+    _startRoutine(goal, buildWorkoutRoutine(goal));
+  }
+
+  Future<void> _selectSavedPlan(SavedWorkoutPlan savedPlan) async {
+    final goal = savedPlan.plan.goal == 'Masa muscular'
+        ? 'Hipertrofia'
+        : savedPlan.plan.goal;
+    if (!workoutGoals.contains(goal)) {
+      showGymToast(context, 'Este plan tiene un objetivo no reconocido.');
+      return;
     }
 
-    final routine = buildWorkoutRoutine(goal);
+    final availableExercises = buildWorkoutRoutine(goal);
+    final exerciseIds = savedPlan.plan.exerciseIds;
+    final routine = exerciseIds.isEmpty
+        ? availableExercises
+        : availableExercises
+              .where((exercise) => exerciseIds.contains(exercise.id))
+              .toList(growable: false);
+    if (routine.isEmpty ||
+        (exerciseIds.isNotEmpty && routine.length != exerciseIds.length)) {
+      showGymToast(
+        context,
+        'No se pudieron cargar todos los ejercicios del plan. '
+        'Edita el plan y vuelve a intentarlo.',
+      );
+      return;
+    }
+    if (!await _confirmRoutineChange() || !mounted) return;
+
+    _startRoutine(goal, routine);
+    showGymToast(context, 'Rutina "${savedPlan.plan.name}" cargada.');
+  }
+
+  Future<bool> _confirmRoutineChange() async {
+    if (_completedSetCount == 0) return true;
+    final discardProgress = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Cambiar rutina'),
+        content: const Text(
+          'Cambiar la rutina borrará las series registradas en esta sesión. '
+          '¿Quieres continuar?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Cambiar rutina'),
+          ),
+        ],
+      ),
+    );
+    return discardProgress == true && mounted;
+  }
+
+  void _startRoutine(String goal, List<Exercise> routine) {
+    if (routine.isEmpty) return;
     setState(() {
       _selectedGoal = goal;
       _routine = routine;
@@ -457,23 +494,31 @@ class _EntrenarViewState extends State<EntrenarView> {
                 ),
               ),
               ...plans.map(
-                (savedPlan) => ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Symbols.assignment,
-                    color: AppColors.primaryLight,
-                  ),
-                  title: Text(
-                    savedPlan.plan.name,
-                    style: AppText.bodyMd(
-                      color: AppColors.onSurface,
-                      weight: FontWeight.w600,
+                (savedPlan) => Material(
+                  color: Colors.transparent,
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(
+                      Symbols.assignment,
+                      color: AppColors.primaryLight,
                     ),
-                  ),
-                  subtitle: Text(
-                    '${savedPlan.plan.goal} · ${savedPlan.plan.days} días/semana',
-                    style: AppText.bodySm(size: 11),
+                    title: Text(
+                      savedPlan.plan.name,
+                      style: AppText.bodyMd(
+                        color: AppColors.onSurface,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${savedPlan.plan.goal} · ${savedPlan.plan.days} días/semana',
+                      style: AppText.bodySm(size: 11),
+                    ),
+                    trailing: const Icon(
+                      Symbols.play_arrow,
+                      color: AppColors.primaryLight,
+                    ),
+                    onTap: () => _selectSavedPlan(savedPlan),
                   ),
                 ),
               ),

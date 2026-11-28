@@ -12,8 +12,7 @@ class SqliteWorkoutLocalDataSource implements WorkoutLocalDataSource {
   @override
   Future<void> savePlan(SavedWorkoutPlan plan, {required bool synced}) async {
     await database.database.insert('workout_plans', {
-      ...plan.toMap(),
-      'synced': synced ? 1 : 0,
+      ...plan.toLocalMap(synced: synced),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 

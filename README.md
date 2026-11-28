@@ -105,7 +105,14 @@ máximo de 5 MB. No publiques reglas abiertas.
   recientes de la API. Los registros se filtran por identificador de usuario.
 - **Nube:** Firestore conserva planes y sesiones asociados al `uid`. La app
   guarda primero en SQLite, muestra si la sincronización queda pendiente y
-  vuelve a intentar al abrir una sesión autenticada.
+  vuelve a intentar al abrir una sesión autenticada. Cada plan guarda su
+  objetivo, frecuencia y los IDs de ejercicios elegidos en
+  `users/{uid}/plans`; no requiere una colección nueva.
+- **Rutinas y planes:** el catálogo de ejercicios permanece dentro de la app.
+  Al elegir un objetivo para un plan, sus ejercicios se seleccionan por
+  defecto y se pueden ajustar. Entrenar permite cargar un plan guardado y
+  aplicar solo sus ejercicios; los planes anteriores sin selección cargan la
+  rutina completa de su objetivo.
 - **Foto de perfil:** se puede elegir una imagen desde la galería. Se conserva
   localmente y, cuando Firebase Storage está configurado, se sube a
   `users/{uid}/profile/avatar.jpg`. Sin Storage activo, el resto de la app sigue

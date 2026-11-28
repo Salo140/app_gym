@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/mock_data.dart';
 import '../data/repositories/workout_repository.dart';
 import '../models/workout_plan.dart';
 import '../theme/app_colors.dart';
@@ -29,6 +30,9 @@ class PlanSummaryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final selectedExercises = buildWorkoutRoutine(plan.goal)
+        .where((exercise) => plan.exerciseIds.contains(exercise.id))
+        .toList(growable: false);
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -48,9 +52,40 @@ class PlanSummaryScreen extends StatelessWidget {
               children: [
                 StatChip(label: 'objetivo', value: plan.goal),
                 StatChip(label: 'dias/semana', value: '${plan.days}'),
+                StatChip(
+                  label: 'ejercicios',
+                  value: '${plan.exerciseIds.length}',
+                ),
               ],
             ),
             const SizedBox(height: 18),
+            if (plan.exerciseIds.isNotEmpty) ...[
+              SurfaceCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Ejercicios del plan',
+                      style: AppText.labelMd(
+                        color: AppColors.primaryLight,
+                        size: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...selectedExercises.map(
+                      (exercise) => Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          '${exercise.name} · ${exercise.sets.length} series',
+                          style: AppText.bodySm(color: AppColors.onSurface),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+            ],
             if (_saveMessage case final message?) ...[
               SurfaceCard(
                 child: Text(
@@ -71,7 +106,7 @@ class PlanSummaryScreen extends StatelessWidget {
             PrimaryButton(
               label: 'Volver a entrenar',
               icon: Icons.fitness_center,
-                onPressed: () => Navigator.of(context).pop(true),
+              onPressed: () => Navigator.of(context).pop(true),
             ),
           ],
         ),

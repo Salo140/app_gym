@@ -12,17 +12,24 @@ class AppDatabase {
     final databasePath = await getDatabasesPath();
     final database = await openDatabase(
       path.join(databasePath, 'gymmate.db'),
-      version: 2,
+      version: 3,
       onCreate: (db, version) => createSchema(db),
-      onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) {
-          await db.execute(
-            "ALTER TABLE workout_sessions ADD COLUMN details_json TEXT NOT NULL DEFAULT '[]'",
-          );
-        }
-      },
+      onUpgrade: (db, oldVersion, newVersion) => upgradeSchema(db, oldVersion),
     );
     return AppDatabase._(database);
+  }
+
+  static Future<void> upgradeSchema(DatabaseExecutor db, int oldVersion) async {
+    if (oldVersion < 2) {
+      await db.execute(
+        "ALTER TABLE workout_sessions ADD COLUMN details_json TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
+    if (oldVersion < 3) {
+      await db.execute(
+        "ALTER TABLE workout_plans ADD COLUMN exercise_ids_json TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
   }
 
   static Future<void> createSchema(DatabaseExecutor db) async {
@@ -33,6 +40,7 @@ class AppDatabase {
             name TEXT NOT NULL,
             goal TEXT NOT NULL,
             days INTEGER NOT NULL,
+            exercise_ids_json TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL,
             synced INTEGER NOT NULL DEFAULT 0
           )

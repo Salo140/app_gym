@@ -134,12 +134,19 @@ La implementación conserva datos de usuario en SQLite y sincroniza planes y ses
 | Perfil | `uid`, nombre, nivel, objetivo, unidad y alertas | Pertenece a un usuario. | SQLite, particionado por `uid`; disponible sin conexión. |
 | Rutina | id, nombre, descripción | Agrupa ejercicios. | Contenido local de solo lectura en `lib/data/mock_data.dart`. |
 | Ejercicio | id, nombre, grupo muscular, equipo, instrucciones | Pertenece a contenido de rutina. | Contenido local de solo lectura. |
-| Plan | id, `owner_id`, nombre, objetivo, días, fecha | Pertenece a un usuario. | SQLite primero; sincronización a `users/{uid}/plans` en Firestore cuando está disponible. Queda en SQLite si falla la nube. |
+| Plan | id, `owner_id`, nombre, objetivo, días, IDs de ejercicios, fecha | Pertenece a un usuario y selecciona ejercicios de una rutina local. | SQLite primero; sincronización a `users/{uid}/plans` en Firestore cuando está disponible. Queda en SQLite si falla la nube. |
 | Sesión | id, `owner_id`, título, duración, fecha, volumen y series | Contiene registros de series. | SQLite primero; sincronización a `users/{uid}/sessions` en Firestore. Se reintenta al abrir la siguiente sesión. |
 | Registro de serie | ejercicio, número, repeticiones, peso | Pertenece a una sesión. | JSON local asociado a la sesión; viaja con ella a Firestore. |
 | Alimento | nombre, marca y valores por 100 g | Resultado del catálogo. | Open Food Facts; la respuesta de cada consulta se conserva en `api_cache` SQLite. El catálogo base sigue disponible sin red. |
 | Plato | selección por grupo de alimentos | Combina alimentos educativos. | Selección local por `uid`; los alimentos base vienen con la app. |
 | Logro | condición por número de sesiones | Derivado de sesiones del usuario. | Calculado a partir del historial local, disponible sin conexión. |
+
+El catálogo de ejercicios permanece en `lib/data/mock_data.dart`; Firestore
+guarda los IDs seleccionados del plan en `exercise_ids`, no copias del
+catálogo. SQLite los conserva en `exercise_ids_json` y migra los planes
+existentes con una lista vacía. Al cargar un plan anterior sin IDs, Entrenar
+usa todos los ejercicios del objetivo; los planes cuyo objetivo anterior era
+“Masa muscular” se interpretan como “Hipertrofia”.
 
 ```mermaid
 erDiagram
@@ -159,10 +166,10 @@ erDiagram
 |---|---|---|---|
 | P-01 | Acceso / crear cuenta | `lib/screens/login_screen.dart` | Firebase Authentication o acceso local de demostración; RF-01. |
 | P-02 | Inicio | `lib/screens/inicio_screen.dart` | Resumen y accesos principales; F-01, F-06. |
-| P-03 | Entrenar | `lib/screens/entrenar_screen.dart` | Rutinas, sesión activa, series y descanso; RF-03, RF-05, RF-06. |
+| P-03 | Entrenar | `lib/screens/entrenar_screen.dart` | Rutinas, carga de planes guardados, sesión activa, series y descanso; RF-03, RF-05, RF-06. |
 | P-04 | Detalle de categoría | `lib/screens/category_detail_screen.dart` | Muestra la categoría seleccionada; recibe `RoutineCategory`; RF-03. |
-| P-05 | Crear plan | `lib/screens/plan_form_screen.dart` | Captura y valida nombre, objetivo y frecuencia; RF-04. |
-| P-06 | Resumen del plan | `lib/screens/plan_summary_screen.dart` | Muestra el `WorkoutPlan` enviado por el formulario; RF-04. |
+| P-05 | Crear plan | `lib/screens/plan_form_screen.dart` | Captura nombre, objetivo, frecuencia y ejercicios seleccionados; RF-04. |
+| P-06 | Resumen del plan | `lib/screens/plan_summary_screen.dart` | Muestra los datos y ejercicios elegidos en el `WorkoutPlan`; RF-04. |
 | P-07 | NutriGuía | `lib/screens/nutriguia_screen.dart` | Aprendizaje, plato y mitos; RF-08. |
 | P-08 | Progreso | `lib/screens/progreso_screen.dart` | Historial, estadísticas y logros; RF-07. |
 | P-09 | Perfil | `lib/screens/perfil_screen.dart` | Datos y preferencias del usuario; RF-02. |
@@ -215,9 +222,9 @@ Las imágenes de `docs/mockup/` corresponden a capturas del prototipo Flutter ac
 |---|---|
 | Actor | Usuario con la app abierta. |
 | Precondición | Se encuentra en Entrenar. |
-| Flujo principal | Abre Crear mi plan, escribe un nombre, elige objetivo y frecuencia, y toca Ver resumen. La app valida el formulario, construye un `WorkoutPlan` y abre el resumen. |
-| Excepción | Si falta un dato o el nombre tiene menos de 3 caracteres, el formulario señala el error y permanece abierto. |
-| Resultado | P-06 presenta el plan recibido y permite volver a Entrenar. |
+| Flujo principal | Abre Crear mi plan, escribe un nombre, elige objetivo y frecuencia, ajusta los ejercicios seleccionados por defecto y toca Ver resumen. La app valida el formulario, guarda el plan localmente y lo sincroniza con Firestore cuando está disponible. |
+| Excepción | Si falta un dato, el nombre tiene menos de 3 caracteres o no queda ningún ejercicio seleccionado, el formulario señala el error y permanece abierto. |
+| Resultado | P-06 presenta el plan y sus ejercicios; al tocarlo desde Entrenar se carga la rutina seleccionada. |
 
 ### 13.2 Restricciones y supuestos
 

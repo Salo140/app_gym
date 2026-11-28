@@ -23,7 +23,7 @@ void main() {
     rawDatabase = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         onCreate: (database, version) => AppDatabase.createSchema(database),
       ),
     );
@@ -40,7 +40,12 @@ void main() {
     () async {
       final result = await workoutRepository.savePlan(
         ownerId: 'user-a',
-        plan: const WorkoutPlan(name: 'Fuerza', goal: 'Fuerza', days: 3),
+        plan: const WorkoutPlan(
+          name: 'Fuerza',
+          goal: 'Fuerza',
+          days: 3,
+          exerciseIds: ['strength-squat', 'strength-row'],
+        ),
       );
       await workoutRepository.savePlan(
         ownerId: 'user-b',
@@ -58,6 +63,10 @@ void main() {
         (await workoutRepository.getPlans('user-a')).single.plan.name,
         'Fuerza',
       );
+      expect(
+        (await workoutRepository.getPlans('user-a')).single.plan.exerciseIds,
+        ['strength-squat', 'strength-row'],
+      );
       expect(await workoutRepository.getPlans('user-b'), hasLength(1));
       expect(
         await workoutRepository.getPreference('user-a', 'water_litres'),
@@ -69,6 +78,66 @@ void main() {
       );
     },
   );
+
+  test('keeps exercise ids in cloud and local plan formats', () async {
+    final savedPlan = SavedWorkoutPlan(
+      id: 'user-a_plan-1',
+      ownerId: 'user-a',
+      plan: const WorkoutPlan(
+        name: 'Fuerza',
+        goal: 'Fuerza',
+        days: 3,
+        exerciseIds: ['strength-squat', 'strength-row'],
+      ),
+      createdAt: DateTime.utc(2026, 11, 28),
+    );
+
+    final cloudData = savedPlan.toMap();
+    final localData = savedPlan.toLocalMap(synced: false);
+    final legacyCloudData = Map<String, Object?>.from(cloudData)
+      ..remove('exercise_ids');
+
+    expect(cloudData['exercise_ids'], ['strength-squat', 'strength-row']);
+    expect(SavedWorkoutPlan.fromMap(cloudData).plan.exerciseIds, [
+      'strength-squat',
+      'strength-row',
+    ]);
+    expect(SavedWorkoutPlan.fromMap(localData).plan.exerciseIds, [
+      'strength-squat',
+      'strength-row',
+    ]);
+    expect(SavedWorkoutPlan.fromMap(legacyCloudData).plan.exerciseIds, isEmpty);
+  });
+
+  test('migrates existing local plans without losing them', () async {
+    await rawDatabase.execute('DROP TABLE workout_plans');
+    await rawDatabase.execute('''
+      CREATE TABLE workout_plans (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        goal TEXT NOT NULL,
+        days INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        synced INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await rawDatabase.insert('workout_plans', {
+      'id': 'user-a_old-plan',
+      'owner_id': 'user-a',
+      'name': 'Plan anterior',
+      'goal': 'Hipertrofia',
+      'days': 3,
+      'created_at': DateTime.utc(2026, 11, 20).toIso8601String(),
+    });
+
+    await AppDatabase.upgradeSchema(rawDatabase, 2);
+
+    final plans = await rawDatabase.query('workout_plans');
+    final migratedPlan = SavedWorkoutPlan.fromMap(plans.single);
+    expect(migratedPlan.plan.name, 'Plan anterior');
+    expect(migratedPlan.plan.exerciseIds, isEmpty);
+  });
 
   test('stores completed workout and its set details', () async {
     final session = SavedWorkoutSession(
@@ -146,7 +215,7 @@ void main() {
     final secondDatabase = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         onCreate: (database, version) => AppDatabase.createSchema(database),
       ),
     );
