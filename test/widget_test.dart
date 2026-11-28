@@ -7,7 +7,6 @@ import 'package:proyecto_pm/screens/category_detail_screen.dart';
 import 'package:proyecto_pm/screens/login_screen.dart';
 import 'package:proyecto_pm/screens/plan_form_screen.dart';
 import 'package:proyecto_pm/screens/plan_summary_screen.dart';
-import 'package:proyecto_pm/widgets/plan_components.dart';
 
 void main() {
   testWidgets('valida el acceso antes de continuar', (tester) async {
@@ -31,7 +30,9 @@ void main() {
     expect(didLogin, isTrue);
   });
 
-  testWidgets('integra planes dentro de Entrenar', (tester) async {
+  testWidgets('muestra ejercicios diferentes al seleccionar un objetivo', (
+    tester,
+  ) async {
     await tester.binding.setSurfaceSize(const Size(800, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -41,9 +42,15 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Planes personalizados'), findsOneWidget);
-    expect(find.text('Fuerza'), findsNWidgets(2));
-    expect(find.text('Hipertrofia'), findsOneWidget);
+    expect(find.text('Objetivo del entrenamiento'), findsOneWidget);
+    expect(find.byType(ChoiceChip), findsNWidgets(3));
+    expect(find.text('Curl de bíceps con mancuernas'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Fuerza'));
+    await tester.pump();
+
+    expect(find.text('Sentadilla trasera con barra'), findsOneWidget);
+    expect(find.text('Peso muerto rumano'), findsOneWidget);
   });
 
   testWidgets('muestra el detalle de una categoria', (tester) async {
@@ -64,7 +71,7 @@ void main() {
     expect(find.text('Sesion equilibrada'), findsOneWidget);
   });
 
-  testWidgets('pasa la categoria seleccionada al detalle', (tester) async {
+  testWidgets('abre la creacion de planes desde Entrenar', (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -74,15 +81,11 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.byType(FeatureCard).first);
+    await tester.tap(find.text('Crear mi plan'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('Rutina recomendada'), findsOneWidget);
-    final detail = tester.widget<CategoryDetailScreen>(
-      find.byType(CategoryDetailScreen),
-    );
-    expect(detail.category.name, 'Fuerza');
+    expect(find.text('Diseña tu siguiente etapa'), findsOneWidget);
   });
 
   testWidgets('bloquea el formulario de planes si es invalido', (tester) async {
