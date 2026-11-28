@@ -398,7 +398,9 @@ class _EntrenarViewState extends State<EntrenarView> {
               final repository = widget.workoutRepository;
               final ownerId = widget.ownerId;
               if (mounted && repository != null && ownerId != null) {
-                setState(() => _savedPlans = repository.getPlans(ownerId));
+                setState(() {
+                  _savedPlans = repository.getPlans(ownerId);
+                });
               }
             },
           ),
@@ -411,21 +413,35 @@ class _EntrenarViewState extends State<EntrenarView> {
     return FutureBuilder<List<SavedWorkoutPlan>>(
       future: _savedPlans,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          if (snapshot.error is DatabaseException) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                'No se pudieron cargar tus planes guardados.',
-                style: AppText.bodySm(color: AppColors.error, size: 12),
-              ),
-            );
-          }
-          return const SizedBox.shrink();
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 10),
+                Expanded(child: Text('Cargando tus planes guardados...')),
+              ],
+            ),
+          );
         }
-        if (snapshot.connectionState != ConnectionState.done ||
-            snapshot.data!.isEmpty) {
-          return const SizedBox.shrink();
+        if (snapshot.hasError) {
+          return _savedPlansError();
+        }
+        final plans = snapshot.data;
+        if (plans == null) return _savedPlansError();
+        if (plans.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Aún no tienes planes. Crea uno desde la sección Entrenar.',
+              style: AppText.bodySm(size: 12),
+            ),
+          );
         }
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -440,7 +456,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                   letterSpacing: 0,
                 ),
               ),
-              ...snapshot.data!.map(
+              ...plans.map(
                 (savedPlan) => ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
@@ -465,6 +481,32 @@ class _EntrenarViewState extends State<EntrenarView> {
           ),
         );
       },
+    );
+  }
+
+  Widget _savedPlansError() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'No se pudieron cargar tus planes guardados. Intenta de nuevo.',
+            style: AppText.bodySm(color: AppColors.error, size: 12),
+          ),
+          TextButton(
+            onPressed: () {
+              final repository = widget.workoutRepository;
+              final ownerId = widget.ownerId;
+              if (repository == null || ownerId == null) return;
+              setState(() {
+                _savedPlans = repository.getPlans(ownerId);
+              });
+            },
+            child: const Text('Reintentar'),
+          ),
+        ],
+      ),
     );
   }
 

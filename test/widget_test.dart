@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:proyecto_pm/data/local/workout_local_data_source.dart';
+import 'package:proyecto_pm/data/repositories/workout_repository.dart';
+import 'package:proyecto_pm/models/saved_workout.dart';
 import 'package:proyecto_pm/models/workout_plan.dart';
 import 'package:proyecto_pm/screens/entrenar_screen.dart';
 import 'package:proyecto_pm/screens/category_detail_screen.dart';
@@ -51,6 +56,77 @@ void main() {
 
     expect(find.text('Sentadilla trasera con barra'), findsOneWidget);
     expect(find.text('Peso muerto rumano'), findsOneWidget);
+  });
+
+  testWidgets('muestra carga y estado vacío de los planes', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final plansCompleter = Completer<List<SavedWorkoutPlan>>();
+    final repository = WorkoutRepository(
+      localDataSource: _PlansDataSource((_) => plansCompleter.future),
+    );
+
+    await tester.pumpWidget(_entrenarApp(repository));
+    await tester.pump();
+
+    expect(find.text('Cargando tus planes guardados...'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    plansCompleter.complete(const []);
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      find.text('Aún no tienes planes. Crea uno desde la sección Entrenar.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('muestra errores de planes y permite reintentar', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var attempts = 0;
+    final repository = WorkoutRepository(
+      localDataSource: _PlansDataSource((_) {
+        attempts += 1;
+        if (attempts == 1) {
+          return Future<List<SavedWorkoutPlan>>.error(
+            StateError('error interno'),
+          );
+        }
+        return Future.value([
+          SavedWorkoutPlan(
+            id: 'plan-1',
+            ownerId: 'user-1',
+            plan: const WorkoutPlan(
+              name: 'Plan recuperado',
+              goal: 'Fuerza',
+              days: 3,
+            ),
+            createdAt: DateTime.utc(2026, 11, 28),
+          ),
+        ]);
+      }),
+    );
+
+    await tester.pumpWidget(_entrenarApp(repository));
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      find.text(
+        'No se pudieron cargar tus planes guardados. Intenta de nuevo.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('error interno'), findsNothing);
+
+    await tester.tap(find.text('Reintentar'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Plan recuperado'), findsOneWidget);
+    expect(attempts, 2);
   });
 
   testWidgets('muestra el detalle de una categoria', (tester) async {
@@ -112,6 +188,28 @@ void main() {
     expect(find.text('Plan fuerza'), findsOneWidget);
     expect(find.text('3 dias/semana'), findsOneWidget);
   });
+}
+
+Widget _entrenarApp(WorkoutRepository repository) {
+  return MaterialApp(
+    home: Scaffold(
+      body: EntrenarView(
+        onTabSelected: _noop,
+        ownerId: 'user-1',
+        workoutRepository: repository,
+      ),
+    ),
+  );
+}
+
+class _PlansDataSource extends Fake implements WorkoutLocalDataSource {
+  _PlansDataSource(this._loadPlans);
+
+  final Future<List<SavedWorkoutPlan>> Function(String ownerId) _loadPlans;
+
+  @override
+  Future<List<SavedWorkoutPlan>> getPlans(String ownerId) =>
+      _loadPlans(ownerId);
 }
 
 void _noop(_) {}
