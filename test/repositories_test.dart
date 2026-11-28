@@ -99,6 +99,33 @@ void main() {
     expect(await workoutRepository.getSessions('user-b'), isEmpty);
   });
 
+  test(
+    'downloads sessions saved remotely into local progress history',
+    () async {
+      final cloud = _MemoryWorkoutCloudDataSource();
+      cloud.sessions['user-a_remote-session'] = SavedWorkoutSession(
+        id: 'user-a_remote-session',
+        ownerId: 'user-a',
+        title: 'Entrenamiento desde otro dispositivo',
+        durationSeconds: 900,
+        totalSets: 2,
+        volumeKg: 500,
+        completedAt: DateTime.utc(2026, 11, 20),
+      );
+      final repository = WorkoutRepository(
+        localDataSource: SqliteWorkoutLocalDataSource(appDatabase),
+        cloudDataSource: cloud,
+      );
+
+      expect(await repository.getSessions('user-a'), isEmpty);
+      expect(await repository.refreshFromCloud('user-a'), isEmpty);
+      expect(
+        (await repository.getSessions('user-a')).single.title,
+        'Entrenamiento desde otro dispositivo',
+      );
+    },
+  );
+
   test('keeps offline saves pending and syncs them on a later retry', () async {
     final cloud = _MemoryWorkoutCloudDataSource()..failWrites = true;
     final repository = WorkoutRepository(

@@ -77,15 +77,29 @@ class _ProgresoViewState extends State<ProgresoView> {
   Future<void> _refreshSessions() async {
     final repository = widget.workoutRepository;
     final ownerId = widget.ownerId;
-    if (repository == null || ownerId == null) return;
+    if (repository == null || ownerId == null || _isRefreshing) return;
 
-    final sessions = repository.getSessions(ownerId);
-    setState(() {
-      _isRefreshing = true;
-      _savedSessions = sessions;
-    });
+    setState(() => _isRefreshing = true);
     try {
+      final syncErrors = <String>[
+        ...await repository.syncPending(ownerId),
+        ...await repository.refreshFromCloud(ownerId),
+      ];
+      final sessions = repository.getSessions(ownerId);
       await sessions;
+      if (!mounted) return;
+      setState(() {
+        _savedSessions = sessions;
+      });
+      if (syncErrors.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'No se pudo completar la sincronización: ${syncErrors.first}',
+            ),
+          ),
+        );
+      }
     } on DatabaseException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
