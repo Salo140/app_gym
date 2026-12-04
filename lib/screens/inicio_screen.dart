@@ -53,7 +53,14 @@ class _InicioViewState extends State<InicioView> {
   @override
   void initState() {
     super.initState();
+    widget.workoutRepository.cloudDataVersion.addListener(_loadDashboard);
     _loadDashboard();
+  }
+
+  @override
+  void dispose() {
+    widget.workoutRepository.cloudDataVersion.removeListener(_loadDashboard);
+    super.dispose();
   }
 
   Future<void> _loadDashboard() async {

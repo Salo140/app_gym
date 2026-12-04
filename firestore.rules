@@ -2,20 +2,82 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function ownsUser(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
     match /users/{userId}/plans/{planId} {
-      allow read, delete: if request.auth != null
-        && request.auth.uid == userId;
-      allow create, update: if request.auth != null
-        && request.auth.uid == userId
+      allow read, delete: if ownsUser(userId);
+      allow create, update: if ownsUser(userId)
         && request.resource.data.owner_id == userId;
     }
 
     match /users/{userId}/sessions/{sessionId} {
-      allow read, delete: if request.auth != null
-        && request.auth.uid == userId;
-      allow create, update: if request.auth != null
-        && request.auth.uid == userId
+      allow read, delete: if ownsUser(userId);
+      allow create, update: if ownsUser(userId)
         && request.resource.data.owner_id == userId;
+    }
+
+    match /users/{userId}/profile/{profileId} {
+      allow read, delete: if ownsUser(userId)
+        && profileId == 'settings';
+      allow create, update: if ownsUser(userId)
+        && profileId == 'settings'
+        && request.resource.data.keys().hasOnly([
+          'owner_id',
+          'updated_at',
+          'profile_name',
+          'training_level',
+          'fitness_goal',
+          'rest_seconds',
+          'sound_alerts',
+          'vibration_alerts',
+          'weight_unit',
+          'profile_avatar_storage_path'
+        ])
+        && request.resource.data.keys().hasAll(['owner_id', 'updated_at'])
+        && request.resource.data.owner_id == userId
+        && request.resource.data.updated_at is timestamp
+        && (!('profile_name' in request.resource.data)
+          || request.resource.data.profile_name is string)
+        && (!('training_level' in request.resource.data)
+          || request.resource.data.training_level is string)
+        && (!('fitness_goal' in request.resource.data)
+          || request.resource.data.fitness_goal is string)
+        && (!('rest_seconds' in request.resource.data)
+          || request.resource.data.rest_seconds is string)
+        && (!('sound_alerts' in request.resource.data)
+          || request.resource.data.sound_alerts is string)
+        && (!('vibration_alerts' in request.resource.data)
+          || request.resource.data.vibration_alerts is string)
+        && (!('weight_unit' in request.resource.data)
+          || request.resource.data.weight_unit is string)
+        && (!('profile_avatar_storage_path' in request.resource.data)
+          || request.resource.data.profile_avatar_storage_path
+            == 'users/' + userId + '/profile/avatar.jpg');
+    }
+
+    match /users/{userId}/hydration_entries/{entryId} {
+      allow read, delete: if ownsUser(userId);
+      allow create, update: if ownsUser(userId)
+        && request.resource.data.keys().hasOnly([
+          'id',
+          'owner_id',
+          'amount_litres',
+          'recorded_at'
+        ])
+        && request.resource.data.keys().hasAll([
+          'id',
+          'owner_id',
+          'amount_litres',
+          'recorded_at'
+        ])
+        && request.resource.data.id == entryId
+        && request.resource.data.owner_id == userId
+        && request.resource.data.amount_litres is number
+        && request.resource.data.amount_litres > 0
+        && request.resource.data.amount_litres <= 4
+        && request.resource.data.recorded_at is string;
     }
   }
 }

@@ -13,6 +13,7 @@ import 'package:proyecto_pm/data/repositories/nutrition_repository.dart';
 import 'package:proyecto_pm/data/repositories/profile_image_repository.dart';
 import 'package:proyecto_pm/data/repositories/workout_repository.dart';
 import 'package:proyecto_pm/models/saved_workout.dart';
+import 'package:proyecto_pm/models/saved_hydration_entry.dart';
 import 'package:proyecto_pm/models/workout_plan.dart';
 import 'package:proyecto_pm/main.dart';
 import 'package:proyecto_pm/screens/entrenar_screen.dart';
@@ -407,6 +408,18 @@ class _EmptyWorkoutDataSource extends Fake implements WorkoutLocalDataSource {
   Future<List<SavedWorkoutSession>> getSessions(String ownerId) async => [];
 
   @override
+  Future<Map<String, String>> getPendingPreferences(String ownerId) async => {};
+
+  @override
+  Future<List<SavedHydrationEntry>> getPendingHydrationEntries(
+    String ownerId,
+  ) async => [];
+
+  @override
+  Future<List<SavedHydrationEntry>> getHydrationEntries(String ownerId) async =>
+      [];
+
+  @override
   Future<String?> getPreference(String ownerId, String key) async => null;
 }
 
@@ -429,6 +442,25 @@ class _RetryingCloudDataSource implements WorkoutCloudDataSource {
 
   @override
   Future<List<SavedWorkoutSession>> fetchSessions(String ownerId) async => [];
+
+  @override
+  Future<Map<String, String>?> fetchProfileSettings(String ownerId) async =>
+      null;
+
+  @override
+  Future<List<SavedHydrationEntry>> fetchHydrationEntries(
+    String ownerId, {
+    required DateTime since,
+  }) async => [];
+
+  @override
+  Future<void> saveProfileSettings(
+    String ownerId,
+    Map<String, String> values,
+  ) async {}
+
+  @override
+  Future<void> saveHydrationEntry(SavedHydrationEntry entry) async {}
 
   @override
   Future<void> savePlan(SavedWorkoutPlan plan) async {}

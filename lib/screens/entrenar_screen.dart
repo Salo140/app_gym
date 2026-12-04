@@ -1765,6 +1765,8 @@ class _EntrenarViewState extends State<EntrenarView> {
           CloudSyncStatus.synced => 'Sesión sincronizada con tu cuenta.',
           CloudSyncStatus.notConfigured =>
             'Sesión guardada en el dispositivo; Firebase no está configurado.',
+          CloudSyncStatus.localOnly =>
+            'Sesión guardada solo en este dispositivo.',
           CloudSyncStatus.pending =>
             'Sesión guardada en el dispositivo; sincronización pendiente'
                 '${result.syncError == null ? '.' : ': ${result.syncError}'}',

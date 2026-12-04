@@ -18,6 +18,7 @@ import 'data/repositories/nutrition_repository.dart';
 import 'data/repositories/profile_image_repository.dart';
 import 'data/repositories/workout_repository.dart';
 import 'models/models.dart';
+import 'models/saved_hydration_entry.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_text.dart';
 import 'screens/entrenar_screen.dart';
@@ -247,6 +248,7 @@ class _AppShellState extends State<AppShell> {
       final ownerId = widget.authRepository.userId;
       await widget.workoutRepository.syncPending(ownerId);
       await widget.workoutRepository.refreshFromCloud(ownerId);
+      await _loadWater();
     } on DatabaseException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -262,14 +264,12 @@ class _AppShellState extends State<AppShell> {
 
   Future<void> _loadWater() async {
     try {
-      final value = await widget.workoutRepository.getPreference(
+      final litres = await widget.workoutRepository.getHydrationLitres(
         widget.authRepository.userId,
-        'water_litres',
+        DateTime.now(),
       );
-      if (value == null || !mounted) return;
-      final litres = double.tryParse(value);
-      if (litres == null || litres < 0 || litres > 4) return;
-      setState(() => _waterLitres = litres);
+      if (!mounted) return;
+      setState(() => _waterLitres = litres.clamp(0, 4).toDouble());
     } on DatabaseException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -286,12 +286,10 @@ class _AppShellState extends State<AppShell> {
       final sessions = await widget.workoutRepository.getSessions(
         widget.authRepository.userId,
       );
-      final sessionDays = sessions
-          .map((session) {
-            final date = session.completedAt.toLocal();
-            return DateTime(date.year, date.month, date.day);
-          })
-          .toSet();
+      final sessionDays = sessions.map((session) {
+        final date = session.completedAt.toLocal();
+        return DateTime(date.year, date.month, date.day);
+      }).toSet();
       final now = DateTime.now();
       var day = DateTime(now.year, now.month, now.day);
       if (!sessionDays.contains(day)) {
@@ -320,13 +318,20 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _addWater() async {
-    final next = double.parse((_waterLitres + 0.25).toStringAsFixed(2));
-    final updated = next > 4.0 ? 4.0 : next;
+    final updated = (_waterLitres + 0.25).clamp(0, 4).toDouble();
+    final amount = double.parse((updated - _waterLitres).toStringAsFixed(2));
+    if (amount <= 0) return;
+    final recordedAt = DateTime.now();
     try {
-      await widget.workoutRepository.setPreference(
-        widget.authRepository.userId,
-        'water_litres',
-        updated.toStringAsFixed(2),
+      await widget.workoutRepository.saveHydrationEntry(
+        SavedHydrationEntry(
+          id:
+              '${widget.authRepository.userId}_water_'
+              '${recordedAt.microsecondsSinceEpoch}',
+          ownerId: widget.authRepository.userId,
+          amountLitres: amount,
+          recordedAt: recordedAt,
+        ),
       );
       if (mounted) setState(() => _waterLitres = updated);
     } on DatabaseException {
@@ -389,8 +394,8 @@ class _AppShellState extends State<AppShell> {
                 builder: (_) => LoginScreen(
                   onLogin: (_) {},
                   authRepository: widget.authRepository,
-                  onAuthenticated: (loginContext) =>
-                      Navigator.of(loginContext).pushReplacement(
+                  onAuthenticated: (loginContext) => Navigator.of(loginContext)
+                      .pushReplacement(
                         MaterialPageRoute<void>(
                           builder: (_) => AppShell(
                             authRepository: widget.authRepository,

@@ -22,6 +22,7 @@ class PlanSummaryScreen extends StatelessWidget {
         'Plan guardado en el dispositivo y sincronizado con tu cuenta.',
       CloudSyncStatus.notConfigured =>
         'Plan guardado en el dispositivo. Firebase aún no está configurado.',
+      CloudSyncStatus.localOnly => 'Plan guardado solo en este dispositivo.',
       CloudSyncStatus.pending =>
         'Plan guardado en el dispositivo; sincronización pendiente'
             '${result.syncError == null ? '.' : ': ${result.syncError}'}',

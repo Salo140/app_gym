@@ -91,7 +91,7 @@ Diagnóstico ni tratamiento médico o nutricional; dietas personalizadas; consul
 | ID | Requerimiento | Rol | Prioridad | Estado y razón |
 |---|---|---|---|---|
 | RF-01 | Crear una cuenta e iniciar sesión con correo y contraseña. | Usuario | Alta | **Modificado:** Firebase Authentication lo realiza cuando se configura el proyecto; sin esa configuración solo se ofrece la cuenta local de demostración, sin almacenar contraseñas. |
-| RF-02 | Consultar y actualizar nivel, objetivos y preferencias del perfil. | Usuario | Media | **Implementado:** nombre, nivel, objetivo, descanso, alertas y unidad se guardan por `uid` en SQLite. |
+| RF-02 | Consultar y actualizar nivel, objetivos y preferencias del perfil. | Usuario | Media | **Implementado:** nombre, nivel, objetivo, descanso, alertas y unidad se guardan primero por `uid` en SQLite y se sincronizan con Firestore; los datos locales pendientes prevalecen al reintentar. |
 | RF-03 | Mostrar rutinas y el detalle de la categoría seleccionada. | Usuario | Alta | **Implementado:** contenido base incluido en la app, disponible sin conexión. |
 | RF-04 | Crear un plan con nombre de al menos 3 caracteres, objetivo y frecuencia de 2 a 5 días por semana. | Usuario | Alta | **Implementado:** formulario validado; guarda en SQLite e intenta sincronizar el plan con Firestore. |
 | RF-05 | Registrar series, repeticiones y peso durante una sesión. | Usuario | Alta | **Modificado:** las series del ejercicio activo se guardan con la sesión localmente y se sincronizan; la sesión actual ofrece un ejercicio a la vez. |
@@ -126,12 +126,17 @@ Diagnóstico ni tratamiento médico o nutricional; dietas personalizadas; consul
 
 ## 10. Modelo de datos
 
-La implementación conserva datos de usuario en SQLite y sincroniza planes y sesiones con Firestore cuando hay configuración y conexión. Rutinas y opciones de alimentos iniciales se distribuyen como contenido de solo lectura. Los resultados consultados en la API se guardan en la caché local.
+La implementación conserva datos de usuario en SQLite y sincroniza planes,
+sesiones, preferencias permitidas del perfil y registros de hidratación con
+Firestore cuando hay configuración y conexión. Rutinas y opciones de alimentos
+iniciales se distribuyen como contenido de solo lectura. Los resultados
+consultados en la API se guardan en la caché local.
 
 | Entidad | Atributos principales | Relaciones | Almacenamiento y operación sin conexión |
 |---|---|---|
 | Usuario | `uid`, correo | Identifica perfil, planes y sesiones. | Firebase Authentication cuando está configurado. La demo usa `local-demo`; no guarda contraseñas. |
-| Perfil | `uid`, nombre, nivel, objetivo, unidad y alertas | Pertenece a un usuario. | SQLite, particionado por `uid`; disponible sin conexión. |
+| Perfil | `uid`, nombre, nivel, objetivo, unidad, descanso y alertas | Pertenece a un usuario. | SQLite primero; sincroniza los campos permitidos en `users/{uid}/profile/settings`. Las rutas de archivos locales y URL de descarga no se sincronizan. |
+| Registro de hidratación | id, `owner_id`, litros y fecha | Pertenece a un usuario y a un día local. | SQLite primero; cada incremento se sincroniza como documento idempotente en `users/{uid}/hydration_entries`. |
 | Rutina | id, nombre, descripción | Agrupa ejercicios. | Contenido local de solo lectura en `lib/data/mock_data.dart`. |
 | Ejercicio | id, nombre, grupo muscular, equipo, instrucciones | Pertenece a contenido de rutina. | Contenido local de solo lectura. |
 | Plan | id, `owner_id`, nombre, objetivo, días, IDs de ejercicios, fecha | Pertenece a un usuario y selecciona ejercicios de una rutina local. | SQLite primero; sincronización a `users/{uid}/plans` en Firestore cuando está disponible. Queda en SQLite si falla la nube. |
@@ -286,7 +291,7 @@ No hay una capa separada de casos de uso/domain ni un `ViewModel` por pantalla; 
 | P-08 Progreso | `lib/screens/progreso_screen.dart` | Barra inferior de AppShell | Sesiones locales del usuario. |
 | P-09 Perfil | `lib/screens/perfil_screen.dart` | Barra inferior de AppShell | Identidad, preferencias y acción de cierre de sesión. |
 
-Cada vista principal tiene su propio `Scaffold`; `AppShell` conserva encabezado y navegación inferior. SQLite es la fuente local de planes y sesiones; Firestore es opcional e intercambiable mediante `WorkoutCloudDataSource`. Al entrar con Firebase se reintentan escrituras pendientes y se descargan documentos del `uid` autenticado. Si la sincronización falla, `WorkoutRepository` notifica a `AppShell`, que mantiene visible un aviso de datos locales con acción para reintentar; el aviso se retira cuando la nube vuelve a sincronizarse. `NutritionRepository` consulta Open Food Facts, valida la respuesta JSON y usa `api_cache` cuando la red falla. `firestore.rules` exige autenticación y coincidencia de `request.auth.uid` con el dueño de la ruta y del documento.
+Cada vista principal tiene su propio `Scaffold`; `AppShell` conserva encabezado y navegación inferior. SQLite es la fuente local de planes, sesiones, preferencias y registros de hidratación; Firestore es opcional e intercambiable mediante `WorkoutCloudDataSource`. Al entrar con Firebase se reintentan escrituras pendientes y se descargan documentos del `uid` autenticado. Las preferencias se combinan por campo y los registros de hidratación usan IDs estables para que un reintento no duplique incrementos. Si la sincronización falla, `WorkoutRepository` notifica a `AppShell`, que mantiene visible un aviso de datos locales con acción para reintentar; el aviso se retira cuando la nube vuelve a sincronizarse. `NutritionRepository` consulta Open Food Facts, valida la respuesta JSON y usa `api_cache` cuando la red falla. `firestore.rules` exige autenticación y coincidencia de `request.auth.uid` con el dueño de la ruta y del documento.
 
 La app muestra un estado de demostración si no se pasan opciones Firebase por `--dart-define-from-file`. La configuración de un proyecto real y la prueba en un dispositivo/emulador deben completarse antes de la sustentación.
 
@@ -295,8 +300,9 @@ La app muestra un estado de demostración si no se pasan opciones Firebase por `
 | Dato | Nube | Local | Qué ocurre sin conexión |
 |---|---|---|---|
 | Cuenta y credenciales | Firebase Authentication (con proyecto configurado). | Firebase SDK conserva la sesión; GymMate no persiste la contraseña. | Una sesión autenticada ya iniciada puede abrirse con la sesión almacenada; crear cuenta o iniciar sesión por primera vez requiere conexión. |
-| Perfil, objetivos, preferencias e hidratación | No se sincronizan. | SQLite `preferences`, particionado por `owner_id`. | Se consultan y actualizan localmente. |
-| Foto de perfil | Firebase Storage `users/{uid}/profile/avatar.jpg`, con reglas de propietario y validación de tipo/tamaño. | Copia en el directorio privado de la app; la ruta se guarda en `preferences`. | La foto local permanece disponible; una nueva carga remota requiere conexión. |
+| Perfil, objetivos y preferencias permitidas (nombre, nivel, objetivo, descanso, alertas y unidad) | Firestore `users/{uid}/profile/settings`, con reglas de propietario y campos permitidos. | SQLite `preferences`, particionado por `owner_id` y estado de sincronización. | Los cambios se guardan localmente, se muestran con el aviso persistente y se reintentan al recuperar conexión; las selecciones del plato siguen siendo locales. |
+| Hidratación | Firestore `users/{uid}/hydration_entries`; un documento por incremento con ID estable. | SQLite `hydration_entries`, con `owner_id`, fecha, cantidad y estado de sincronización. | Se registra y contabiliza localmente por día; cada entrada pendiente se reintenta sin duplicar litros. Los totales antiguos se migran como un registro fechado durante la actualización de la base. |
+| Foto de perfil | Firebase Storage `users/{uid}/profile/avatar.jpg`; Firestore conserva solo la ruta del objeto en el documento de perfil. Reglas de Storage validan propietario, tipo y tamaño. | Copia en el directorio privado de la app; ruta local y URL de descarga permanecen en preferencias SQLite. | La foto local permanece disponible; una nueva carga remota requiere conexión. |
 | Notificación de prueba | No aplica. | Notificación local del sistema operativo; no se guarda contenido personal. | El usuario puede enviar la prueba sin conexión si concede permiso al sistema. |
 | Planes personalizados | Firestore `users/{uid}/plans`, con reglas de propietario. | SQLite `workout_plans`, marcado como sincronizado o pendiente. | Se pueden crear y consultar; si Firebase no responde, se muestra un aviso persistente de datos locales y se reintenta desde el aviso o al volver a abrir la app. |
 | Sesiones y series | Firestore `users/{uid}/sessions`, con reglas de propietario. | SQLite `workout_sessions`; incluye los detalles JSON de series. | Se pueden guardar y revisar sin red; los cambios pendientes quedan identificados por el aviso persistente y se reintentan. |
