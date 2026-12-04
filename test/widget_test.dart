@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -21,8 +22,86 @@ import 'package:proyecto_pm/screens/category_detail_screen.dart';
 import 'package:proyecto_pm/screens/login_screen.dart';
 import 'package:proyecto_pm/screens/plan_form_screen.dart';
 import 'package:proyecto_pm/screens/plan_summary_screen.dart';
+import 'package:proyecto_pm/screens/progreso_screen.dart';
 
 void main() {
+  testWidgets('el resumen de Progreso usa la cuenta y medidas reales', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    String? copiedText;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          final arguments = call.arguments;
+          if (arguments is Map && arguments['text'] is String) {
+            copiedText = arguments['text'] as String;
+          }
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final repository = WorkoutRepository(
+      localDataSource: _ProgressDataSource([
+        SavedWorkoutSession(
+          id: 'user-1-session-1',
+          ownerId: 'user-1',
+          title: 'Sesión de prueba',
+          durationSeconds: 900,
+          totalSets: 3,
+          volumeKg: 120,
+          completedAt: DateTime.utc(2026, 12, 4),
+        ),
+      ]),
+    );
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(0.8)),
+        child: MaterialApp(
+          home: Scaffold(
+            body: ProgresoView(
+              ownerId: 'user-1',
+              email: 'maria@example.com',
+              workoutRepository: repository,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.ensureVisible(find.text('Compartir Resumen de Medallas'));
+    await tester.pump();
+    await tester.tap(find.text('Compartir Resumen de Medallas'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('maria'), findsWidgets);
+    expect(find.text('maria@example.com'), findsOneWidget);
+    expect(find.text('120 kg'), findsWidgets);
+    expect(find.text('1/3'), findsWidgets);
+    expect(find.textContaining('Carlos'), findsNothing);
+    expect(find.text('Copiar Resumen'), findsOneWidget);
+
+    await tester.tap(find.text('Copiar Resumen'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Resumen copiado al portapapeles.'), findsOneWidget);
+    expect(copiedText, contains('Cuenta: maria@example.com'));
+    expect(copiedText, contains('Volumen total: 120 kg'));
+    await tester.pump(const Duration(milliseconds: 2600));
+  });
+
   testWidgets('valida el acceso antes de continuar', (tester) async {
     var didLogin = false;
     await tester.pumpWidget(
@@ -394,6 +473,16 @@ class _PlansDataSource extends Fake implements WorkoutLocalDataSource {
   @override
   Future<List<SavedWorkoutPlan>> getPlans(String ownerId) =>
       _loadPlans(ownerId);
+}
+
+class _ProgressDataSource extends Fake implements WorkoutLocalDataSource {
+  _ProgressDataSource(this._sessions);
+
+  final List<SavedWorkoutSession> _sessions;
+
+  @override
+  Future<List<SavedWorkoutSession>> getSessions(String ownerId) async =>
+      _sessions.where((session) => session.ownerId == ownerId).toList();
 }
 
 class _EmptyWorkoutDataSource extends Fake implements WorkoutLocalDataSource {

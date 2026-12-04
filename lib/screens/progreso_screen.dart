@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -38,11 +39,13 @@ class ProgresoView extends StatefulWidget {
   const ProgresoView({
     super.key,
     this.ownerId,
+    this.email,
     this.workoutRepository,
     this.onTabSelected,
   });
 
   final String? ownerId;
+  final String? email;
   final WorkoutRepository? workoutRepository;
   final ValueChanged<TabType>? onTabSelected;
 
@@ -1356,7 +1359,49 @@ class _ProgresoViewState extends State<ProgresoView> {
   }
 
   // ---------------------------------------------------------- compartir
-  void _openShareDialog() {
+  Future<void> _openShareDialog() async {
+    List<SavedWorkoutSession> sessions;
+    try {
+      sessions = await _savedSessions ?? const <SavedWorkoutSession>[];
+    } on DatabaseException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudieron leer tus medidas guardadas.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+
+    final email = widget.email?.trim() ?? '';
+    final accountName = email.contains('@')
+        ? email.substring(0, email.indexOf('@'))
+        : email;
+    final athleteName = accountName.isEmpty ? 'Usuario' : accountName;
+    final totalVolume = sessions.fold<double>(
+      0,
+      (sum, session) => sum + session.volumeKg,
+    );
+    final unlockedBadges = [
+      1,
+      5,
+      10,
+    ].where((threshold) => sessions.length >= threshold).length;
+    final volumeLabel = '${_thousands(totalVolume.round())} kg';
+    final sessionLabel = sessions.length == 1
+        ? '1 sesión'
+        : '${sessions.length} sesiones';
+    final badgeLabel = '$unlockedBadges/3';
+    final shareText = [
+      'Resumen de progreso GymMate',
+      if (email.isNotEmpty) 'Cuenta: $email',
+      'Sesiones: $sessionLabel',
+      'Volumen total: $volumeLabel',
+      'Insignias: $badgeLabel',
+    ].join('\n');
+
     showDialog<void>(
       context: context,
       barrierColor: const Color(0xCC000000),
@@ -1394,8 +1439,8 @@ class _ProgresoViewState extends State<ProgresoView> {
               ),
               const SizedBox(height: 6),
               Text(
-                '¡Carlos lleva 4 días de racha, 14,320 kg acumulados esta '
-                'semana y 3 insignias completadas!',
+                '¡$athleteName ha registrado $sessionLabel con '
+                '$volumeLabel de volumen y $unlockedBadges insignias!',
                 textAlign: TextAlign.center,
                 style: AppText.bodySm(),
               ),
@@ -1409,21 +1454,23 @@ class _ProgresoViewState extends State<ProgresoView> {
                 ),
                 child: Column(
                   children: [
+                    _shareRow('Atleta:', athleteName, AppColors.onSurface),
+                    if (email.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _shareRow('Cuenta:', email, AppColors.onSurface),
+                    ],
+                    const SizedBox(height: 8),
+                    _shareRow('Volumen total:', volumeLabel, AppColors.primary),
+                    const SizedBox(height: 8),
                     _shareRow(
-                      'Atleta:',
-                      'Carlos (Intermedio)',
-                      AppColors.onSurface,
+                      'Sesiones:',
+                      '${sessions.length}',
+                      AppColors.secondaryLight,
                     ),
                     const SizedBox(height: 8),
                     _shareRow(
-                      'Récord reciente:',
-                      'Press de Banca 85 kg',
-                      AppColors.primary,
-                    ),
-                    const SizedBox(height: 8),
-                    _shareRow(
-                      'Constancia:',
-                      '94% Asistencia',
+                      'Insignias:',
+                      badgeLabel,
                       AppColors.secondaryLight,
                     ),
                   ],
@@ -1443,14 +1490,16 @@ class _ProgresoViewState extends State<ProgresoView> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: _dialogButton(
-                      label: 'Copiar Enlace',
+                      label: 'Copiar Resumen',
                       background: AppColors.primary,
                       foreground: AppColors.onPrimary,
-                      onTap: () {
+                      onTap: () async {
+                        await Clipboard.setData(ClipboardData(text: shareText));
+                        if (!mounted || !ctx.mounted) return;
                         Navigator.of(ctx).pop();
                         showGymToast(
                           context,
-                          '¡Tarjeta de medallas copiada al portapapeles!',
+                          'Resumen copiado al portapapeles.',
                           icon: Symbols.check_circle,
                           duration: const Duration(milliseconds: 2500),
                         );
@@ -1468,12 +1517,23 @@ class _ProgresoViewState extends State<ProgresoView> {
 
   Widget _shareRow(String label, String value, Color valueColor) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: AppText.bodySm()),
-        Text(
-          value,
-          style: AppText.bodySm(color: valueColor, weight: FontWeight.w700),
+        Expanded(
+          child: Text(
+            label,
+            style: AppText.bodySm(),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: AppText.bodySm(color: valueColor, weight: FontWeight.w700),
+            overflow: TextOverflow.ellipsis,
+            maxLines: 1,
+          ),
         ),
       ],
     );

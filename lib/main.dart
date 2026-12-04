@@ -375,6 +375,7 @@ class _AppShellState extends State<AppShell> {
       case TabType.progreso:
         return ProgresoView(
           ownerId: widget.authRepository.userId,
+          email: widget.authRepository.email,
           workoutRepository: widget.workoutRepository,
           onTabSelected: _setTab,
         );
