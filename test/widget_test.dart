@@ -1,12 +1,20 @@
 import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite/sqflite.dart';
 
+import 'package:proyecto_pm/data/local/app_database.dart';
 import 'package:proyecto_pm/data/local/workout_local_data_source.dart';
+import 'package:proyecto_pm/data/repositories/auth_repository.dart';
+import 'package:proyecto_pm/data/repositories/local_notification_service.dart';
+import 'package:proyecto_pm/data/repositories/nutrition_repository.dart';
+import 'package:proyecto_pm/data/repositories/profile_image_repository.dart';
 import 'package:proyecto_pm/data/repositories/workout_repository.dart';
 import 'package:proyecto_pm/models/saved_workout.dart';
 import 'package:proyecto_pm/models/workout_plan.dart';
+import 'package:proyecto_pm/main.dart';
 import 'package:proyecto_pm/screens/entrenar_screen.dart';
 import 'package:proyecto_pm/screens/category_detail_screen.dart';
 import 'package:proyecto_pm/screens/login_screen.dart';
@@ -199,6 +207,64 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
+  testWidgets('mantiene el aviso de datos locales hasta reintentar', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final cloud = _RetryingCloudDataSource()..failFetch = true;
+    final workoutRepository = WorkoutRepository(
+      localDataSource: _EmptyWorkoutDataSource(),
+      cloudDataSource: cloud,
+    );
+    final authRepository = DemoAuthRepository();
+    await authRepository.signIn(
+      DemoAuthRepository.demoEmail,
+      DemoAuthRepository.demoPassword,
+    );
+    final nutritionRepository = NutritionRepository(
+      database: AppDatabase.forTesting(_UnusedDatabase()),
+    );
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(0.8)),
+        child: MaterialApp(
+          home: AppShell(
+            authRepository: authRepository,
+            workoutRepository: workoutRepository,
+            nutritionRepository: nutritionRepository,
+            profileImageRepository: const ProfileImageRepository(),
+            notificationService: LocalNotificationService(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(
+      find.textContaining(
+        'Se muestran los datos guardados en este dispositivo',
+      ),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 5));
+    expect(
+      find.textContaining(
+        'Se muestran los datos guardados en este dispositivo',
+      ),
+      findsOneWidget,
+    );
+    cloud.failFetch = false;
+    await tester.tap(find.text('Reintentar'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('Reintentar'), findsNothing);
+    expect(cloud.planFetches, 2);
+  });
+
   testWidgets('muestra el detalle de una categoria', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -328,5 +394,49 @@ class _PlansDataSource extends Fake implements WorkoutLocalDataSource {
   Future<List<SavedWorkoutPlan>> getPlans(String ownerId) =>
       _loadPlans(ownerId);
 }
+
+class _EmptyWorkoutDataSource extends Fake implements WorkoutLocalDataSource {
+  @override
+  Future<List<SavedWorkoutPlan>> getPendingPlans(String ownerId) async => [];
+
+  @override
+  Future<List<SavedWorkoutSession>> getPendingSessions(String ownerId) async =>
+      [];
+
+  @override
+  Future<List<SavedWorkoutSession>> getSessions(String ownerId) async => [];
+
+  @override
+  Future<String?> getPreference(String ownerId, String key) async => null;
+}
+
+class _RetryingCloudDataSource implements WorkoutCloudDataSource {
+  bool failFetch = false;
+  int planFetches = 0;
+
+  @override
+  Future<List<SavedWorkoutPlan>> fetchPlans(String ownerId) async {
+    planFetches += 1;
+    if (failFetch) {
+      throw FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'unavailable',
+        message: 'offline',
+      );
+    }
+    return [];
+  }
+
+  @override
+  Future<List<SavedWorkoutSession>> fetchSessions(String ownerId) async => [];
+
+  @override
+  Future<void> savePlan(SavedWorkoutPlan plan) async {}
+
+  @override
+  Future<void> saveSession(SavedWorkoutSession session) async {}
+}
+
+class _UnusedDatabase extends Fake implements Database {}
 
 void _noop(_) {}

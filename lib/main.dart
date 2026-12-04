@@ -172,31 +172,81 @@ class _AppShellState extends State<AppShell> {
   TabType _activeTab = TabType.inicio;
   int _streakDays = 0;
   double _waterLitres = 0;
+  bool _isSyncing = false;
+  bool _syncBannerVisible = false;
 
   @override
   void initState() {
     super.initState();
+    widget.workoutRepository.syncNotice.addListener(_updateSyncBanner);
     _loadWater();
     _loadStreak();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncPending());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _updateSyncBanner();
+      _syncPending();
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.workoutRepository.syncNotice.removeListener(_updateSyncBanner);
+    super.dispose();
+  }
+
+  void _updateSyncBanner() {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+
+    final notice = widget.workoutRepository.syncNotice.value;
+    if (notice == null) {
+      if (_syncBannerVisible) messenger.hideCurrentMaterialBanner();
+      _syncBannerVisible = false;
+      return;
+    }
+
+    if (_syncBannerVisible) messenger.hideCurrentMaterialBanner();
+    messenger.showMaterialBanner(
+      MaterialBanner(
+        leading: const Icon(
+          Icons.cloud_off_outlined,
+          color: AppColors.primaryLight,
+        ),
+        content: Text(
+          notice,
+          style: AppText.bodySm(color: AppColors.onSurface),
+        ),
+        backgroundColor: AppColors.surfaceHigh,
+        actions: widget.workoutRepository.cloudDataSource == null
+            ? [
+                TextButton(
+                  onPressed: _dismissSyncBanner,
+                  child: const Text('Entendido'),
+                ),
+              ]
+            : [
+                TextButton(
+                  onPressed: () => _syncPending(),
+                  child: const Text('Reintentar'),
+                ),
+              ],
+      ),
+    );
+    _syncBannerVisible = true;
+  }
+
+  void _dismissSyncBanner() {
+    ScaffoldMessenger.maybeOf(context)?.hideCurrentMaterialBanner();
+    _syncBannerVisible = false;
   }
 
   Future<void> _syncPending() async {
+    if (_isSyncing) return;
+    _isSyncing = true;
     try {
       final ownerId = widget.authRepository.userId;
-      final errors = <String>[
-        ...await widget.workoutRepository.syncPending(ownerId),
-      ];
-      errors.addAll(await widget.workoutRepository.refreshFromCloud(ownerId));
-      if (errors.isNotEmpty && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Algunos datos siguen pendientes de sincronización: ${errors.first}',
-            ),
-          ),
-        );
-      }
+      await widget.workoutRepository.syncPending(ownerId);
+      await widget.workoutRepository.refreshFromCloud(ownerId);
     } on DatabaseException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -205,6 +255,8 @@ class _AppShellState extends State<AppShell> {
           ),
         );
       }
+    } finally {
+      _isSyncing = false;
     }
   }
 

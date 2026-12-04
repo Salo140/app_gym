@@ -1,4 +1,5 @@
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../models/saved_workout.dart';
 import '../../models/workout_plan.dart';
@@ -21,10 +22,25 @@ class SaveWorkoutResult {
 }
 
 class WorkoutRepository {
-  WorkoutRepository({required this.localDataSource, this.cloudDataSource});
+  WorkoutRepository({required this.localDataSource, this.cloudDataSource}) {
+    if (cloudDataSource == null) {
+      syncNotice.value = _localOnlyNotice;
+    }
+  }
 
   final WorkoutLocalDataSource localDataSource;
   final WorkoutCloudDataSource? cloudDataSource;
+  final ValueNotifier<String?> syncNotice = ValueNotifier(null);
+
+  static const _syncFailureNotice =
+      'No se pudo sincronizar con Firebase. Se muestran los datos guardados '
+      'en este dispositivo; revisa la conexión o configuración y reintenta.';
+  static const _pendingChangesNotice =
+      'Hay cambios guardados en este dispositivo pendientes de sincronización. '
+      'Revisa la conexión o configuración y reintenta.';
+  static const _localOnlyNotice =
+      'Modo local: los datos se guardan en este dispositivo y no se '
+      'sincronizan con Firebase.';
 
   Future<SaveWorkoutResult> savePlan({
     required String ownerId,
@@ -52,8 +68,10 @@ class WorkoutRepository {
     try {
       await cloud.saveSession(session);
       await localDataSource.markSessionSynced(session.id, session.ownerId);
+      await _updateSyncNotice(session.ownerId);
       return const SaveWorkoutResult(syncStatus: CloudSyncStatus.synced);
     } on FirebaseException catch (error) {
+      syncNotice.value = _pendingChangesNotice;
       return SaveWorkoutResult(
         syncStatus: CloudSyncStatus.pending,
         syncError: error.message ?? error.code,
@@ -84,10 +102,13 @@ class WorkoutRepository {
         }
         await localDataSource.saveSession(session, synced: true);
       }
+      await _updateSyncNotice(ownerId);
       return const [];
     } on FirebaseException catch (error) {
+      syncNotice.value = _syncFailureNotice;
       return [error.message ?? error.code];
     } on FormatException {
+      syncNotice.value = _syncFailureNotice;
       return const [
         'Los datos guardados en la nube tienen un formato inválido.',
       ];
@@ -114,6 +135,11 @@ class WorkoutRepository {
         errors.add(error.message ?? error.code);
       }
     }
+    if (errors.isNotEmpty) {
+      syncNotice.value = _pendingChangesNotice;
+    } else {
+      await _updateSyncNotice(ownerId);
+    }
     return errors;
   }
 
@@ -131,12 +157,22 @@ class WorkoutRepository {
     try {
       await cloud.savePlan(plan);
       await localDataSource.markPlanSynced(plan.id, plan.ownerId);
+      await _updateSyncNotice(plan.ownerId);
       return const SaveWorkoutResult(syncStatus: CloudSyncStatus.synced);
     } on FirebaseException catch (error) {
+      syncNotice.value = _pendingChangesNotice;
       return SaveWorkoutResult(
         syncStatus: CloudSyncStatus.pending,
         syncError: error.message ?? error.code,
       );
     }
+  }
+
+  Future<void> _updateSyncNotice(String ownerId) async {
+    final pendingPlans = await localDataSource.getPendingPlans(ownerId);
+    final pendingSessions = await localDataSource.getPendingSessions(ownerId);
+    syncNotice.value = pendingPlans.isEmpty && pendingSessions.isEmpty
+        ? null
+        : _pendingChangesNotice;
   }
 }

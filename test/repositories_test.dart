@@ -206,10 +206,15 @@ void main() {
       plan: const WorkoutPlan(name: 'Plan offline', goal: 'Fuerza', days: 3),
     );
     expect(result.syncStatus, CloudSyncStatus.pending);
+    expect(
+      repository.syncNotice.value,
+      contains('pendientes de sincronización'),
+    );
     expect(await repository.getPlans('user-a'), hasLength(1));
 
     cloud.failWrites = false;
     expect(await repository.syncPending('user-a'), isEmpty);
+    expect(repository.syncNotice.value, isNull);
     expect(cloud.plans, hasLength(1));
 
     final secondDatabase = await databaseFactoryFfi.openDatabase(

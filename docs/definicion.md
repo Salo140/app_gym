@@ -109,7 +109,7 @@ Diagnóstico ni tratamiento médico o nutricional; dietas personalizadas; consul
 | RNF-04 | Privacidad | Los datos de perfil y entrenamiento pertenecen a la cuenta; no se guardan contraseñas localmente. | **Modificado:** SQLite particiona registros por `uid`; Firestore aplica reglas por dueño; el usuario local de demo es solo para datos de prueba. |
 | RNF-05 | Educación | NutriGuía identifica contenidos como educativos y no médicos. | **Implementado:** aviso educativo y no sustitutivo de profesionales. |
 | RNF-06 | Mantenibilidad | La aplicación separa presentación, modelos, repositorios y fuentes de datos. | **Implementado:** `screens/widgets`, `models`, `data/local`, `data/remote` y `data/repositories`. |
-| RNF-07 | Conectividad | La aplicación conserva datos operativos sin conexión y muestra errores de API/sincronización. | **Implementado:** SQLite, caché de Open Food Facts, cola local de sincronización y mensajes de estado. |
+| RNF-07 | Conectividad | La aplicación conserva datos operativos sin conexión y muestra errores de API/sincronización. | **Implementado:** SQLite, caché de Open Food Facts, cola local de sincronización y aviso persistente cuando Firebase no está disponible, con acción para reintentar. |
 
 ## 9. Reglas de negocio
 
@@ -286,7 +286,7 @@ No hay una capa separada de casos de uso/domain ni un `ViewModel` por pantalla; 
 | P-08 Progreso | `lib/screens/progreso_screen.dart` | Barra inferior de AppShell | Sesiones locales del usuario. |
 | P-09 Perfil | `lib/screens/perfil_screen.dart` | Barra inferior de AppShell | Identidad, preferencias y acción de cierre de sesión. |
 
-Cada vista principal tiene su propio `Scaffold`; `AppShell` conserva encabezado y navegación inferior. SQLite es la fuente local de planes y sesiones; Firestore es opcional e intercambiable mediante `WorkoutCloudDataSource`. Al entrar con Firebase se reintentan escrituras pendientes y se descargan documentos del `uid` autenticado. `NutritionRepository` consulta Open Food Facts, valida la respuesta JSON y usa `api_cache` cuando la red falla. `firestore.rules` exige autenticación y coincidencia de `request.auth.uid` con el dueño de la ruta y del documento.
+Cada vista principal tiene su propio `Scaffold`; `AppShell` conserva encabezado y navegación inferior. SQLite es la fuente local de planes y sesiones; Firestore es opcional e intercambiable mediante `WorkoutCloudDataSource`. Al entrar con Firebase se reintentan escrituras pendientes y se descargan documentos del `uid` autenticado. Si la sincronización falla, `WorkoutRepository` notifica a `AppShell`, que mantiene visible un aviso de datos locales con acción para reintentar; el aviso se retira cuando la nube vuelve a sincronizarse. `NutritionRepository` consulta Open Food Facts, valida la respuesta JSON y usa `api_cache` cuando la red falla. `firestore.rules` exige autenticación y coincidencia de `request.auth.uid` con el dueño de la ruta y del documento.
 
 La app muestra un estado de demostración si no se pasan opciones Firebase por `--dart-define-from-file`. La configuración de un proyecto real y la prueba en un dispositivo/emulador deben completarse antes de la sustentación.
 
@@ -298,8 +298,8 @@ La app muestra un estado de demostración si no se pasan opciones Firebase por `
 | Perfil, objetivos, preferencias e hidratación | No se sincronizan. | SQLite `preferences`, particionado por `owner_id`. | Se consultan y actualizan localmente. |
 | Foto de perfil | Firebase Storage `users/{uid}/profile/avatar.jpg`, con reglas de propietario y validación de tipo/tamaño. | Copia en el directorio privado de la app; la ruta se guarda en `preferences`. | La foto local permanece disponible; una nueva carga remota requiere conexión. |
 | Notificación de prueba | No aplica. | Notificación local del sistema operativo; no se guarda contenido personal. | El usuario puede enviar la prueba sin conexión si concede permiso al sistema. |
-| Planes personalizados | Firestore `users/{uid}/plans`, con reglas de propietario. | SQLite `workout_plans`, marcado como sincronizado o pendiente. | Se pueden crear y consultar; se reintentan al volver a abrir la app con la cuenta autenticada. |
-| Sesiones y series | Firestore `users/{uid}/sessions`, con reglas de propietario. | SQLite `workout_sessions`; incluye los detalles JSON de series. | Se pueden guardar y revisar sin red; el intento fallido queda pendiente. |
+| Planes personalizados | Firestore `users/{uid}/plans`, con reglas de propietario. | SQLite `workout_plans`, marcado como sincronizado o pendiente. | Se pueden crear y consultar; si Firebase no responde, se muestra un aviso persistente de datos locales y se reintenta desde el aviso o al volver a abrir la app. |
+| Sesiones y series | Firestore `users/{uid}/sessions`, con reglas de propietario. | SQLite `workout_sessions`; incluye los detalles JSON de series. | Se pueden guardar y revisar sin red; los cambios pendientes quedan identificados por el aviso persistente y se reintentan. |
 | Catálogo Open Food Facts | API pública; no se envían datos de cuenta a la API. | SQLite `api_cache`, indexada por término de búsqueda. | Se muestran las últimas respuestas guardadas para el mismo término; una búsqueda nunca guardada presenta un error claro. |
 | Rutinas y alimentos educativos iniciales | No aplica. | Datos incluidos en `lib/data/mock_data.dart`. | Siempre disponibles. |
 | Selección del plato y logros | No se sincronizan. | Plato en preferencias SQLite; logros calculados desde sesiones locales. | Se mantienen disponibles en el dispositivo. |

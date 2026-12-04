@@ -127,7 +127,9 @@ máximo de 5 MB. No publiques reglas abiertas.
 - **Sin conexión:** se pueden consultar los datos locales, registrar sesiones,
   crear planes y cambiar preferencias. Crear una cuenta o iniciar sesión por
   primera vez necesita acceso a Firebase; las búsquedas nuevas necesitan
-  internet, salvo que exista una respuesta guardada para esa consulta.
+  internet, salvo que exista una respuesta guardada para esa consulta. Si
+  Firebase no está disponible, un aviso persistente indica que se están usando
+  datos locales y permite reintentar la sincronización.
 
 Los alimentos y rutinas preincluidos son contenido educativo de ejemplo. La
 NutriGuía no diagnostica ni reemplaza la orientación profesional.
