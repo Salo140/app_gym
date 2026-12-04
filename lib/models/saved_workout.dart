@@ -49,8 +49,20 @@ class SavedWorkoutPlan {
     'name': plan.name,
     'goal': plan.goal,
     'days': plan.days,
+    'exercise_ids': plan.exerciseIds,
     'created_at': createdAt.toIso8601String(),
     if (includeSyncState) 'synced': 0,
+  };
+
+  Map<String, Object?> toLocalMap({required bool synced}) => {
+    'id': id,
+    'owner_id': ownerId,
+    'name': plan.name,
+    'goal': plan.goal,
+    'days': plan.days,
+    'exercise_ids_json': jsonEncode(plan.exerciseIds),
+    'created_at': createdAt.toIso8601String(),
+    'synced': synced ? 1 : 0,
   };
 
   factory SavedWorkoutPlan.fromMap(Map<String, Object?> map) {
@@ -61,10 +73,24 @@ class SavedWorkoutPlan {
         name: map['name']! as String,
         goal: map['goal']! as String,
         days: map['days']! as int,
+        exerciseIds: _decodeExerciseIds(
+          map['exercise_ids'] ?? map['exercise_ids_json'],
+        ),
       ),
       createdAt: DateTime.parse(map['created_at']! as String),
     );
   }
+}
+
+List<String> _decodeExerciseIds(Object? value) {
+  if (value == null) return const [];
+  final decoded = value is String ? jsonDecode(value) : value;
+  if (decoded is! List || decoded.any((id) => id is! String)) {
+    throw const FormatException(
+      'Los ejercicios del plan tienen un formato inválido.',
+    );
+  }
+  return decoded.cast<String>().toList(growable: false);
 }
 
 class SavedWorkoutSession {

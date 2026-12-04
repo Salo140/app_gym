@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../models/models.dart';
 import '../models/saved_workout.dart';
+import '../domain/use_cases/calculate_progress_summary.dart';
 import '../data/repositories/workout_repository.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
@@ -34,10 +37,18 @@ class _DayBar {
 
 /// Equivale a `ProgresoView.tsx`.
 class ProgresoView extends StatefulWidget {
-  const ProgresoView({super.key, this.ownerId, this.workoutRepository});
+  const ProgresoView({
+    super.key,
+    this.ownerId,
+    this.email,
+    this.workoutRepository,
+    this.onTabSelected,
+  });
 
   final String? ownerId;
+  final String? email;
   final WorkoutRepository? workoutRepository;
+  final ValueChanged<TabType>? onTabSelected;
 
   @override
   State<ProgresoView> createState() => _ProgresoViewState();
@@ -48,6 +59,7 @@ class _ProgresoViewState extends State<ProgresoView> {
   String _feedback = 'Finaliza una sesión para consultar tu evolución.';
   final Map<String, bool> _openSessions = {};
   Future<List<SavedWorkoutSession>>? _savedSessions;
+  bool _isRefreshing = false;
 
   @override
   void initState() {
@@ -66,6 +78,45 @@ class _ProgresoViewState extends State<ProgresoView> {
     });
   }
 
+  Future<void> _refreshSessions() async {
+    final repository = widget.workoutRepository;
+    final ownerId = widget.ownerId;
+    if (repository == null || ownerId == null || _isRefreshing) return;
+
+    setState(() => _isRefreshing = true);
+    try {
+      final syncErrors = <String>[
+        ...await repository.syncPending(ownerId),
+        ...await repository.refreshFromCloud(ownerId),
+      ];
+      final sessions = repository.getSessions(ownerId);
+      await sessions;
+      if (!mounted) return;
+      setState(() {
+        _savedSessions = sessions;
+      });
+      if (syncErrors.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'No se pudo completar la sincronización: ${syncErrors.first}',
+            ),
+          ),
+        );
+      }
+    } on DatabaseException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudo actualizar el historial de sesiones.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isRefreshing = false);
+    }
+  }
+
   Future<void> _toggleAllSessions() async {
     final sessions = await _savedSessions ?? const <SavedWorkoutSession>[];
     if (!mounted) return;
@@ -82,32 +133,36 @@ class _ProgresoViewState extends State<ProgresoView> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: ContentShell(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            topInset(context) + 8,
-            20,
-            bottomInset(context),
-          ),
-          children: [
-            _header(),
-            const SizedBox(height: 16),
-            _keyMetrics(),
-            const SizedBox(height: 16),
-            _volumeChart(),
-            const SizedBox(height: 16),
-            _personalRecords(),
-            const SizedBox(height: 16),
-            _badges(),
-            const SizedBox(height: 16),
-            _history(),
-            const SizedBox(height: 20),
-            PrimaryButton(
-              label: 'Compartir Resumen de Medallas',
-              icon: Symbols.share,
-              onPressed: _openShareDialog,
+        child: RefreshIndicator(
+          onRefresh: _refreshSessions,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              topInset(context) + 8,
+              20,
+              bottomInset(context),
             ),
-          ],
+            children: [
+              _header(),
+              const SizedBox(height: 16),
+              _keyMetrics(),
+              const SizedBox(height: 16),
+              _volumeChart(),
+              const SizedBox(height: 16),
+              _personalRecords(),
+              const SizedBox(height: 16),
+              _badges(),
+              const SizedBox(height: 16),
+              _history(),
+              const SizedBox(height: 20),
+              PrimaryButton(
+                label: 'Compartir Resumen de Medallas',
+                icon: Symbols.share,
+                onPressed: _openShareDialog,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -136,25 +191,21 @@ class _ProgresoViewState extends State<ProgresoView> {
                 ],
               ),
             ),
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: AppColors.surfaceHigh,
-                shape: BoxShape.circle,
-                border: Border.all(color: AppColors.surfaceHighest),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.fade(AppColors.primary, 0.2),
-                    blurRadius: 16,
-                  ),
-                ],
+            IconButton(
+              tooltip: 'Actualizar progreso',
+              onPressed: _isRefreshing ? null : _refreshSessions,
+              style: IconButton.styleFrom(
+                backgroundColor: AppColors.surfaceHigh,
+                foregroundColor: AppColors.primaryLight,
+                side: const BorderSide(color: AppColors.surfaceHighest),
               ),
-              child: const Icon(
-                Symbols.trending_up,
-                size: 24,
-                color: AppColors.primaryLight,
-              ),
+              icon: _isRefreshing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Symbols.refresh, size: 22),
             ),
           ],
         ),
@@ -229,7 +280,7 @@ class _ProgresoViewState extends State<ProgresoView> {
           (sum, session) => sum + session.totalSets,
         );
         return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: _metricCard(
@@ -292,15 +343,19 @@ class _ProgresoViewState extends State<ProgresoView> {
             children: [
               Icon(icon, size: 20, color: iconColor),
               Flexible(
-                child: Pill(
-                  label: tag,
-                  background: AppColors.fade(tagColor, 0.15),
-                  foreground: tagColor,
-                  fontSize: 10,
-                  bold: true,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Pill(
+                    label: tag,
+                    background: AppColors.fade(tagColor, 0.15),
+                    foreground: tagColor,
+                    fontSize: 10,
+                    bold: true,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
                   ),
                 ),
               ),
@@ -675,7 +730,7 @@ class _ProgresoViewState extends State<ProgresoView> {
             const SizedBox(height: 8),
             if (snapshot.hasError)
               Text(
-                'No se pudieron cargar tus marcas.',
+                'No se pudieron cargar tus marcas. Desliza para reintentar.',
                 style: AppText.bodySm(color: AppColors.error),
               )
             else if (records.isEmpty)
@@ -837,7 +892,7 @@ class _ProgresoViewState extends State<ProgresoView> {
                 Text('Insignias y Retos', style: AppText.headlineSm(size: 14)),
                 const Spacer(),
                 Pill(
-                  label: '$unlocked / ${badges.length} desbloqueadas',
+                  label: '$unlocked/${badges.length}',
                   background: AppColors.fade(AppColors.primary, 0.15),
                   foreground: AppColors.primaryLight,
                   fontSize: 11,
@@ -848,7 +903,7 @@ class _ProgresoViewState extends State<ProgresoView> {
             const SizedBox(height: 8),
             if (snapshot.hasError)
               Text(
-                'No se pudieron calcular tus insignias.',
+                'No se pudieron calcular tus insignias. Desliza para reintentar.',
                 style: AppText.bodySm(color: AppColors.error),
               )
             else
@@ -1041,14 +1096,64 @@ class _ProgresoViewState extends State<ProgresoView> {
             ),
             const SizedBox(height: 8),
             if (snapshot.hasError)
-              Text(
-                'No se pudo cargar el historial guardado.',
-                style: AppText.bodySm(color: AppColors.error),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'No se pudo cargar el historial guardado.',
+                      style: AppText.bodySm(color: AppColors.error),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _refreshSessions,
+                    child: const Text('Reintentar'),
+                  ),
+                ],
+              )
+            else if (snapshot.connectionState == ConnectionState.waiting)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: CircularProgressIndicator(),
+                ),
               )
             else if (history.isEmpty)
-              Text(
-                'Tus sesiones finalizadas aparecerán aquí.',
-                style: AppText.bodySm(size: 12),
+              SurfaceCard(
+                borderColor: AppColors.cardBorderSoft,
+                child: Column(
+                  children: [
+                    const Icon(
+                      Symbols.fitness_center,
+                      color: AppColors.primaryLight,
+                      size: 28,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Aún no tienes sesiones guardadas',
+                      style: AppText.bodyMd(
+                        color: AppColors.onSurface,
+                        weight: FontWeight.w700,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Al terminar un entrenamiento, pulsa “Guardar y Cerrar” '
+                      'y aquí verás la fecha, las series y el volumen.',
+                      style: AppText.bodySm(size: 12),
+                      textAlign: TextAlign.center,
+                    ),
+                    if (widget.onTabSelected != null) ...[
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: () =>
+                            widget.onTabSelected!(TabType.entrenar),
+                        icon: const Icon(Symbols.play_arrow),
+                        label: const Text('Ir a entrenar'),
+                      ),
+                    ],
+                  ],
+                ),
               )
             else
               ...history.map(_historyCard),
@@ -1255,7 +1360,42 @@ class _ProgresoViewState extends State<ProgresoView> {
   }
 
   // ---------------------------------------------------------- compartir
-  void _openShareDialog() {
+  Future<void> _openShareDialog() async {
+    List<SavedWorkoutSession> sessions;
+    try {
+      sessions = await _savedSessions ?? const <SavedWorkoutSession>[];
+    } on DatabaseException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudieron leer tus medidas guardadas.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+
+    final email = widget.email?.trim() ?? '';
+    final accountName = email.contains('@')
+        ? email.substring(0, email.indexOf('@'))
+        : email;
+    final athleteName = accountName.isEmpty ? 'Usuario' : accountName;
+    final summary = const CalculateProgressSummaryUseCase()(sessions);
+    final unlockedBadges = summary.unlockedBadgeCount;
+    final volumeLabel = '${_thousands(summary.totalVolumeKg.round())} kg';
+    final sessionLabel = summary.sessionCount == 1
+        ? '1 sesión'
+        : '${summary.sessionCount} sesiones';
+    final badgeLabel = '$unlockedBadges/3';
+    final shareText = [
+      'Resumen de progreso GymMate',
+      if (email.isNotEmpty) 'Cuenta: $email',
+      'Sesiones: $sessionLabel',
+      'Volumen total: $volumeLabel',
+      'Insignias: $badgeLabel',
+    ].join('\n');
+
     showDialog<void>(
       context: context,
       barrierColor: const Color(0xCC000000),
@@ -1293,8 +1433,8 @@ class _ProgresoViewState extends State<ProgresoView> {
               ),
               const SizedBox(height: 6),
               Text(
-                '¡Carlos lleva 4 días de racha, 14,320 kg acumulados esta '
-                'semana y 3 insignias completadas!',
+                '¡$athleteName ha registrado $sessionLabel con '
+                '$volumeLabel de volumen y $unlockedBadges insignias!',
                 textAlign: TextAlign.center,
                 style: AppText.bodySm(),
               ),
@@ -1308,21 +1448,23 @@ class _ProgresoViewState extends State<ProgresoView> {
                 ),
                 child: Column(
                   children: [
+                    _shareRow('Atleta:', athleteName, AppColors.onSurface),
+                    if (email.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _shareRow('Cuenta:', email, AppColors.onSurface),
+                    ],
+                    const SizedBox(height: 8),
+                    _shareRow('Volumen total:', volumeLabel, AppColors.primary),
+                    const SizedBox(height: 8),
                     _shareRow(
-                      'Atleta:',
-                      'Carlos (Intermedio)',
-                      AppColors.onSurface,
+                      'Sesiones:',
+                      '${summary.sessionCount}',
+                      AppColors.secondaryLight,
                     ),
                     const SizedBox(height: 8),
                     _shareRow(
-                      'Récord reciente:',
-                      'Press de Banca 85 kg',
-                      AppColors.primary,
-                    ),
-                    const SizedBox(height: 8),
-                    _shareRow(
-                      'Constancia:',
-                      '94% Asistencia',
+                      'Insignias:',
+                      badgeLabel,
                       AppColors.secondaryLight,
                     ),
                   ],
@@ -1342,14 +1484,16 @@ class _ProgresoViewState extends State<ProgresoView> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: _dialogButton(
-                      label: 'Copiar Enlace',
+                      label: 'Copiar Resumen',
                       background: AppColors.primary,
                       foreground: AppColors.onPrimary,
-                      onTap: () {
+                      onTap: () async {
+                        await Clipboard.setData(ClipboardData(text: shareText));
+                        if (!mounted || !ctx.mounted) return;
                         Navigator.of(ctx).pop();
                         showGymToast(
                           context,
-                          '¡Tarjeta de medallas copiada al portapapeles!',
+                          'Resumen copiado al portapapeles.',
                           icon: Symbols.check_circle,
                           duration: const Duration(milliseconds: 2500),
                         );
@@ -1367,12 +1511,23 @@ class _ProgresoViewState extends State<ProgresoView> {
 
   Widget _shareRow(String label, String value, Color valueColor) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: AppText.bodySm()),
-        Text(
-          value,
-          style: AppText.bodySm(color: valueColor, weight: FontWeight.w700),
+        Expanded(
+          child: Text(
+            label,
+            style: AppText.bodySm(),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: AppText.bodySm(color: valueColor, weight: FontWeight.w700),
+            overflow: TextOverflow.ellipsis,
+            maxLines: 1,
+          ),
         ),
       ],
     );

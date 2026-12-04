@@ -1,19 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../data/mock_data.dart';
 import '../data/repositories/workout_repository.dart';
+import '../domain/ports/workout_completion_notifier.dart';
 import '../models/models.dart';
 import '../models/saved_workout.dart';
-import '../models/workout_plan.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../widgets/common.dart';
 import '../widgets/plan_components.dart';
-import 'category_detail_screen.dart';
 import 'plan_form_screen.dart';
 
 /// Equivale a `EntrenarView.tsx`.
@@ -23,18 +23,24 @@ class EntrenarView extends StatefulWidget {
     required this.onTabSelected,
     this.ownerId,
     this.workoutRepository,
+    this.completionNotifier,
   });
 
   final ValueChanged<TabType> onTabSelected;
   final String? ownerId;
   final WorkoutRepository? workoutRepository;
+  final WorkoutCompletionNotifier? completionNotifier;
 
   @override
   State<EntrenarView> createState() => _EntrenarViewState();
 }
 
 class _EntrenarViewState extends State<EntrenarView> {
-  late final Exercise _exercise = buildInitialExercise();
+  String _selectedGoal = 'Hipertrofia';
+  List<Exercise> _routine = buildWorkoutRoutine('Hipertrofia');
+  int _selectedExerciseIndex = 0;
+
+  Exercise get _exercise => _routine[_selectedExerciseIndex];
 
   // Cronómetro de sesión
   int _sessionSeconds = 0;
@@ -57,12 +63,28 @@ class _EntrenarViewState extends State<EntrenarView> {
   String? _completionMessage;
   Future<List<SavedWorkoutPlan>>? _savedPlans;
 
-  int get _completedSetCount =>
-      _exercise.sets.where((set) => set.completed).length;
+  int get _completedSetCount => _routine.fold(
+    0,
+    (count, exercise) =>
+        count + exercise.sets.where((set) => set.completed).length,
+  );
 
-  double get _completedVolumeKg => _exercise.sets
-      .where((set) => set.completed)
-      .fold(0, (total, set) => total + set.weight * set.reps);
+  double get _completedVolumeKg => _routine.fold<double>(
+    0,
+    (volume, exercise) =>
+        volume +
+        exercise.sets
+            .where((set) => set.completed)
+            .fold(0, (total, set) => total + set.weight * set.reps),
+  );
+
+  int get _completedExerciseCount => _routine
+      .where(
+        (exercise) =>
+            exercise.sets.isNotEmpty &&
+            exercise.sets.every((set) => set.completed),
+      )
+      .length;
 
   @override
   void initState() {
@@ -157,6 +179,103 @@ class _EntrenarViewState extends State<EntrenarView> {
     });
   }
 
+  Future<void> _selectWorkoutGoal(String goal) async {
+    if (goal == _selectedGoal) return;
+    if (!await _confirmRoutineChange() || !mounted) return;
+    _startRoutine(goal, buildWorkoutRoutine(goal));
+  }
+
+  Future<void> _selectSavedPlan(SavedWorkoutPlan savedPlan) async {
+    final goal = savedPlan.plan.goal == 'Masa muscular'
+        ? 'Hipertrofia'
+        : savedPlan.plan.goal;
+    if (!workoutGoals.contains(goal)) {
+      showGymToast(context, 'Este plan tiene un objetivo no reconocido.');
+      return;
+    }
+
+    final availableExercises = buildWorkoutRoutine(goal);
+    final exerciseIds = savedPlan.plan.exerciseIds;
+    final routine = exerciseIds.isEmpty
+        ? availableExercises
+        : availableExercises
+              .where((exercise) => exerciseIds.contains(exercise.id))
+              .toList(growable: false);
+    if (routine.isEmpty ||
+        (exerciseIds.isNotEmpty && routine.length != exerciseIds.length)) {
+      showGymToast(
+        context,
+        'No se pudieron cargar todos los ejercicios del plan. '
+        'Edita el plan y vuelve a intentarlo.',
+      );
+      return;
+    }
+    if (!await _confirmRoutineChange() || !mounted) return;
+
+    _startRoutine(goal, routine);
+    showGymToast(context, 'Rutina "${savedPlan.plan.name}" cargada.');
+  }
+
+  Future<bool> _confirmRoutineChange() async {
+    if (_completedSetCount == 0) return true;
+    final discardProgress = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Cambiar rutina'),
+        content: const Text(
+          'Cambiar la rutina borrará las series registradas en esta sesión. '
+          '¿Quieres continuar?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Cambiar rutina'),
+          ),
+        ],
+      ),
+    );
+    return discardProgress == true && mounted;
+  }
+
+  void _startRoutine(String goal, List<Exercise> routine) {
+    if (routine.isEmpty) return;
+    setState(() {
+      _selectedGoal = goal;
+      _routine = routine;
+      _selectedExerciseIndex = 0;
+      _activeSetId = 1;
+      _activeWeight = routine.first.sets.first.weight;
+      _activeReps = routine.first.sets.first.reps;
+      _sessionSeconds = 0;
+      _isSessionRunning = true;
+      _showRestWidget = false;
+      _restSeconds = 90;
+      _totalRestSeconds = 90;
+      _isRestPaused = false;
+      _completionMessage = null;
+      _workoutFinished = false;
+    });
+  }
+
+  void _selectRoutineExercise(int index) {
+    if (index == _selectedExerciseIndex) return;
+    final exercise = _routine[index];
+    final activeSet = exercise.sets.firstWhere(
+      (set) => !set.completed,
+      orElse: () => exercise.sets.first,
+    );
+    setState(() {
+      _selectedExerciseIndex = index;
+      _activeSetId = activeSet.id;
+      _activeWeight = activeSet.weight;
+      _activeReps = activeSet.reps;
+    });
+  }
+
   void _addSet() {
     final last = _exercise.sets.last;
     final newId = _exercise.sets.length + 1;
@@ -164,7 +283,7 @@ class _EntrenarViewState extends State<EntrenarView> {
       _exercise.sets.add(
         ExerciseSet(
           id: newId,
-          type: 'Fuerza',
+          type: _selectedGoal == 'Fuerza' ? 'Fuerza' : 'Efectiva',
           prevWeight: last.weight,
           prevReps: last.reps,
           weight: last.weight,
@@ -231,11 +350,11 @@ class _EntrenarViewState extends State<EntrenarView> {
                     children: [
                       _plansSection(),
                       const SizedBox(height: 16),
+                      _routineExercisesSection(),
+                      const SizedBox(height: 16),
                       _exerciseHero(),
                       const SizedBox(height: 16),
                       _setsSection(),
-                      const SizedBox(height: 16),
-                      _nextExerciseCard(),
                     ],
                   ),
                 ),
@@ -260,19 +379,6 @@ class _EntrenarViewState extends State<EntrenarView> {
   }
 
   Widget _plansSection() {
-    const categories = [
-      RoutineCategory(
-        name: 'Fuerza',
-        description: 'Aumenta tu fuerza base',
-        icon: Symbols.fitness_center,
-      ),
-      RoutineCategory(
-        name: 'Hipertrofia',
-        description: 'Construye masa muscular',
-        icon: Symbols.trending_up,
-      ),
-    ];
-
     return SurfaceCard(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -285,12 +391,12 @@ class _EntrenarViewState extends State<EntrenarView> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Planes personalizados',
+                      'Objetivo del entrenamiento',
                       style: AppText.headlineSm(size: 16),
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      'Elige una rutina o crea la tuya.',
+                      'Selecciona un objetivo para cargar sus ejercicios.',
                       style: AppText.bodySm(size: 11),
                     ),
                   ],
@@ -300,29 +406,22 @@ class _EntrenarViewState extends State<EntrenarView> {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              const StatChip(label: 'sesiones', value: '12'),
-              const SizedBox(width: 8),
-              const StatChip(label: 'racha', value: '4 dias'),
-            ],
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: workoutGoals
+                .map(
+                  (goal) => ChoiceChip(
+                    label: Text(goal),
+                    selected: _selectedGoal == goal,
+                    onSelected: (selected) {
+                      if (selected) _selectWorkoutGoal(goal);
+                    },
+                  ),
+                )
+                .toList(growable: false),
           ),
           const SizedBox(height: 10),
-          ...categories.map(
-            (category) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: FeatureCard(
-                title: category.name,
-                subtitle: category.description,
-                icon: category.icon,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => CategoryDetailScreen(category: category),
-                  ),
-                ),
-              ),
-            ),
-          ),
           if (_savedPlans != null) _savedPlansList(),
           FeatureCard(
             title: 'Crear mi plan',
@@ -340,7 +439,9 @@ class _EntrenarViewState extends State<EntrenarView> {
               final repository = widget.workoutRepository;
               final ownerId = widget.ownerId;
               if (mounted && repository != null && ownerId != null) {
-                setState(() => _savedPlans = repository.getPlans(ownerId));
+                setState(() {
+                  _savedPlans = repository.getPlans(ownerId);
+                });
               }
             },
           ),
@@ -353,21 +454,35 @@ class _EntrenarViewState extends State<EntrenarView> {
     return FutureBuilder<List<SavedWorkoutPlan>>(
       future: _savedPlans,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          if (snapshot.error is DatabaseException) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(
-                'No se pudieron cargar tus planes guardados.',
-                style: AppText.bodySm(color: AppColors.error, size: 12),
-              ),
-            );
-          }
-          return const SizedBox.shrink();
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 10),
+                Expanded(child: Text('Cargando tus planes guardados...')),
+              ],
+            ),
+          );
         }
-        if (snapshot.connectionState != ConnectionState.done ||
-            snapshot.data!.isEmpty) {
-          return const SizedBox.shrink();
+        if (snapshot.hasError) {
+          return _savedPlansError();
+        }
+        final plans = snapshot.data;
+        if (plans == null) return _savedPlansError();
+        if (plans.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Aún no tienes planes. Crea uno desde la sección Entrenar.',
+              style: AppText.bodySm(size: 12),
+            ),
+          );
         }
         return Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -382,24 +497,32 @@ class _EntrenarViewState extends State<EntrenarView> {
                   letterSpacing: 0,
                 ),
               ),
-              ...snapshot.data!.map(
-                (savedPlan) => ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Symbols.assignment,
-                    color: AppColors.primaryLight,
-                  ),
-                  title: Text(
-                    savedPlan.plan.name,
-                    style: AppText.bodyMd(
-                      color: AppColors.onSurface,
-                      weight: FontWeight.w600,
+              ...plans.map(
+                (savedPlan) => Material(
+                  color: Colors.transparent,
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(
+                      Symbols.assignment,
+                      color: AppColors.primaryLight,
                     ),
-                  ),
-                  subtitle: Text(
-                    '${savedPlan.plan.goal} · ${savedPlan.plan.days} días/semana',
-                    style: AppText.bodySm(size: 11),
+                    title: Text(
+                      savedPlan.plan.name,
+                      style: AppText.bodyMd(
+                        color: AppColors.onSurface,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      '${savedPlan.plan.goal} · ${savedPlan.plan.days} días/semana',
+                      style: AppText.bodySm(size: 11),
+                    ),
+                    trailing: const Icon(
+                      Symbols.play_arrow,
+                      color: AppColors.primaryLight,
+                    ),
+                    onTap: () => _selectSavedPlan(savedPlan),
                   ),
                 ),
               ),
@@ -407,6 +530,161 @@ class _EntrenarViewState extends State<EntrenarView> {
           ),
         );
       },
+    );
+  }
+
+  Widget _savedPlansError() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'No se pudieron cargar tus planes guardados. Intenta de nuevo.',
+            style: AppText.bodySm(color: AppColors.error, size: 12),
+          ),
+          TextButton(
+            onPressed: () {
+              final repository = widget.workoutRepository;
+              final ownerId = widget.ownerId;
+              if (repository == null || ownerId == null) return;
+              setState(() {
+                _savedPlans = repository.getPlans(ownerId);
+              });
+            },
+            child: const Text('Reintentar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _routineExercisesSection() {
+    return SurfaceCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Rutina de $_selectedGoal',
+                  style: AppText.headlineSm(size: 16),
+                ),
+              ),
+              Pill(
+                label: '$_completedExerciseCount/${_routine.length} completas',
+                background: AppColors.fade(AppColors.primary, 0.15),
+                foreground: AppColors.primaryLight,
+                fontSize: 10,
+                bold: true,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Selecciona un ejercicio para registrar sus series.',
+            style: AppText.bodySm(size: 11),
+          ),
+          const SizedBox(height: 10),
+          ..._routine.asMap().entries.map((entry) {
+            final index = entry.key;
+            final exercise = entry.value;
+            final selected = index == _selectedExerciseIndex;
+            final completedSets = exercise.sets
+                .where((set) => set.completed)
+                .length;
+            final isComplete =
+                exercise.sets.isNotEmpty &&
+                completedSets == exercise.sets.length;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                onTap: () => _selectRoutineExercise(index),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: selected ? AppColors.surfaceHigh : AppColors.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: selected
+                          ? AppColors.primary
+                          : AppColors.cardBorderSoft,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 30,
+                        height: 30,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AppColors.fade(
+                            isComplete
+                                ? AppColors.secondary
+                                : AppColors.primary,
+                            0.16,
+                          ),
+                          shape: BoxShape.circle,
+                        ),
+                        child: isComplete
+                            ? const Icon(
+                                Symbols.check,
+                                size: 18,
+                                color: AppColors.secondaryLight,
+                              )
+                            : Text(
+                                '${index + 1}',
+                                style: AppText.labelMd(
+                                  color: AppColors.primaryLight,
+                                  size: 12,
+                                  weight: FontWeight.w700,
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              exercise.name,
+                              style: AppText.bodyMd(
+                                color: AppColors.onSurface,
+                                weight: FontWeight.w700,
+                                size: 13,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              '${exercise.targetMuscle} · '
+                              '$completedSets/${exercise.sets.length} series',
+                              style: AppText.bodySm(size: 11),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(
+                        selected ? Symbols.play_arrow : Symbols.chevron_right,
+                        size: 20,
+                        color: selected
+                            ? AppColors.primaryLight
+                            : AppColors.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
     );
   }
 
@@ -443,7 +721,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                           ],
                         ),
                         Text(
-                          'Empuje & Pecho',
+                          '$_selectedGoal · ${_exercise.targetMuscle}',
                           style: AppText.headlineSm(size: 18),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -513,9 +791,16 @@ class _EntrenarViewState extends State<EntrenarView> {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  const Expanded(child: ProgressBar(value: 0.42)),
+                  Expanded(
+                    child: ProgressBar(
+                      value: _completedExerciseCount / _routine.length,
+                    ),
+                  ),
                   const SizedBox(width: 8),
-                  Text('Ejercicio 2 de 5', style: AppText.labelSm(size: 11)),
+                  Text(
+                    'Ejercicio ${_selectedExerciseIndex + 1} de ${_routine.length}',
+                    style: AppText.labelSm(size: 11),
+                  ),
                 ],
               ),
             ],
@@ -565,73 +850,76 @@ class _EntrenarViewState extends State<EntrenarView> {
               ),
             ],
           ),
-          const SizedBox(height: 12),
-
-          // Botón "¿Equipo ocupado?"
-          InkWell(
-            onTap: _openAlternativesSheet,
-            borderRadius: BorderRadius.circular(12),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.fade(AppColors.secondary, 0.15),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: AppColors.fade(AppColors.secondary, 0.4),
+          if (_exercise.alternatives.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: _openAlternativesSheet,
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.fade(AppColors.secondary, 0.15),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.fade(AppColors.secondary, 0.4),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: const BoxDecoration(
+                        color: AppColors.secondary,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Symbols.sync,
+                        size: 18,
+                        color: AppColors.onSecondaryContainer,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '¿Equipo ocupado?',
+                            style: AppText.labelMd(
+                              color: AppColors.secondaryLight,
+                              size: 12,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            'Sustituir ejercicio sin perder volumen',
+                            style: AppText.bodySm(size: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      'Ver opciones',
+                      style: AppText.labelMd(
+                        color: AppColors.secondaryLight,
+                        size: 12,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                    const Icon(
+                      Symbols.chevron_right,
+                      size: 18,
+                      color: AppColors.secondaryLight,
+                    ),
+                  ],
                 ),
               ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: const BoxDecoration(
-                      color: AppColors.secondary,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Symbols.sync,
-                      size: 18,
-                      color: AppColors.onSecondaryContainer,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '¿Equipo ocupado?',
-                          style: AppText.labelMd(
-                            color: AppColors.secondaryLight,
-                            size: 12,
-                            weight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          'Sustituir ejercicio sin perder volumen',
-                          style: AppText.bodySm(size: 11),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Text(
-                    'Ver opciones',
-                    style: AppText.labelMd(
-                      color: AppColors.secondaryLight,
-                      size: 12,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
-                  const Icon(
-                    Symbols.chevron_right,
-                    size: 18,
-                    color: AppColors.secondaryLight,
-                  ),
-                ],
-              ),
             ),
-          ),
+          ],
           const SizedBox(height: 12),
 
           // Tip
@@ -1011,69 +1299,6 @@ class _EntrenarViewState extends State<EntrenarView> {
     );
   }
 
-  // ------------------------------------------------------ siguiente en cola
-  Widget _nextExerciseCard() {
-    return SurfaceCard(
-      color: AppColors.surfaceLow,
-      borderColor: AppColors.cardBorderSoft,
-      child: Row(
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: AppColors.surfaceHigh,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.surfaceHighest),
-            ),
-            child: const Icon(
-              Symbols.arrow_forward,
-              size: 24,
-              color: AppColors.primaryLight,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('SIGUIENTE EJERCICIO', style: AppText.labelSm(size: 10)),
-                Text(
-                  'Aperturas con Mancuernas',
-                  style: AppText.headlineSm(size: 14),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  '3 series × 12 reps · Banco inclinado',
-                  style: AppText.bodySm(),
-                ),
-              ],
-            ),
-          ),
-          InkWell(
-            onTap: () =>
-                showGymToast(context, 'Orden de ejercicios reorganizado.'),
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: const BoxDecoration(
-                color: AppColors.surfaceHigh,
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Symbols.swap_vert,
-                size: 20,
-                color: AppColors.onSurface,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   // ------------------------------------------------------ widget descanso
   Widget _restWidget(double progress) {
     return Container(
@@ -1274,7 +1499,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Sustituciones para Press de Banca',
+                            'Alternativas para ${_exercise.name}',
                             style: AppText.headlineMd(size: 18),
                           ),
                         ],
@@ -1301,8 +1526,8 @@ class _EntrenarViewState extends State<EntrenarView> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Selecciona una variante bio-mecánica equivalente con el mismo '
-                  'estímulo sobre el pectoral mayor y tríceps:',
+                  'Selecciona una alternativa para trabajar '
+                  '${_exercise.targetMuscle.toLowerCase()}:',
                   style: AppText.bodyMd(size: 12, height: 1.6),
                 ),
                 const SizedBox(height: 12),
@@ -1521,22 +1746,21 @@ class _EntrenarViewState extends State<EntrenarView> {
       final session = SavedWorkoutSession(
         id: '${ownerId}_${DateTime.now().microsecondsSinceEpoch}',
         ownerId: ownerId,
-        title: _exercise.name,
+        title: '$_selectedGoal · ${_routine.length} ejercicios',
         durationSeconds: _sessionSeconds,
         totalSets: _completedSetCount,
         volumeKg: _completedVolumeKg,
         completedAt: DateTime.now().toUtc(),
-        sets: _exercise.sets
-            .where((set) => set.completed)
-            .map(
-              (set) => SavedWorkoutSet(
-                exerciseName: _exercise.name,
+        sets: [
+          for (final exercise in _routine)
+            for (final set in exercise.sets.where((set) => set.completed))
+              SavedWorkoutSet(
+                exerciseName: exercise.name,
                 setNumber: set.id,
                 weightKg: set.weight,
                 reps: set.reps,
               ),
-            )
-            .toList(growable: false),
+        ],
       );
       try {
         final result = await repository.saveSession(session);
@@ -1545,10 +1769,34 @@ class _EntrenarViewState extends State<EntrenarView> {
           CloudSyncStatus.synced => 'Sesión sincronizada con tu cuenta.',
           CloudSyncStatus.notConfigured =>
             'Sesión guardada en el dispositivo; Firebase no está configurado.',
+          CloudSyncStatus.localOnly =>
+            'Sesión guardada solo en este dispositivo.',
           CloudSyncStatus.pending =>
             'Sesión guardada en el dispositivo; sincronización pendiente'
                 '${result.syncError == null ? '.' : ': ${result.syncError}'}',
         };
+        final notifier = widget.completionNotifier;
+        if (notifier != null) {
+          try {
+            await notifier.notifyWorkoutCompleted(session);
+          } on StateError catch (error) {
+            _completionMessage =
+                '$_completionMessage No se mostró la notificación: '
+                '${error.message}';
+          } on UnsupportedError {
+            _completionMessage =
+                '$_completionMessage Las notificaciones no están disponibles '
+                'en esta plataforma.';
+          } on PlatformException catch (error) {
+            _completionMessage =
+                '$_completionMessage No se pudo mostrar la notificación: '
+                '${error.message ?? error.code}.';
+          } on MissingPluginException {
+            _completionMessage =
+                '$_completionMessage No se pudo iniciar el servicio de '
+                'notificaciones.';
+          }
+        }
       } on DatabaseException {
         if (!mounted) return;
         showGymToast(

@@ -54,6 +54,7 @@ class _PerfilViewState extends State<PerfilView> {
   String _goal = 'Hipertrofia';
   String? _profileImagePath;
   String? _profileImageUrl;
+  String? _profileImageStoragePath;
   late Future<List<SavedWorkoutPlan>> _savedPlans;
   bool _sendingTestNotification = false;
   bool _savingProfileImage = false;
@@ -62,7 +63,21 @@ class _PerfilViewState extends State<PerfilView> {
   void initState() {
     super.initState();
     _savedPlans = widget.workoutRepository.getPlans(widget.ownerId);
+    widget.workoutRepository.cloudDataVersion.addListener(_reloadCloudData);
     _loadPreferences();
+  }
+
+  @override
+  void dispose() {
+    widget.workoutRepository.cloudDataVersion.removeListener(_reloadCloudData);
+    super.dispose();
+  }
+
+  void _reloadCloudData() {
+    _loadPreferences();
+    setState(
+      () => _savedPlans = widget.workoutRepository.getPlans(widget.ownerId),
+    );
   }
 
   Future<void> _loadPreferences() async {
@@ -89,6 +104,10 @@ class _PerfilViewState extends State<PerfilView> {
           widget.ownerId,
           'profile_image_url',
         ),
+        widget.workoutRepository.getPreference(
+          widget.ownerId,
+          'profile_avatar_storage_path',
+        ),
       ]);
       if (!mounted) return;
       setState(() {
@@ -101,6 +120,7 @@ class _PerfilViewState extends State<PerfilView> {
         _goal = values[6] ?? _goal;
         _profileImagePath = values[7];
         _profileImageUrl = values[8];
+        _profileImageStoragePath = values[9];
       });
       if (_profileImagePath == null) await _loadCloudProfileImage();
     } on DatabaseException {
@@ -117,14 +137,28 @@ class _PerfilViewState extends State<PerfilView> {
     try {
       final url = await widget.profileImageRepository.getProfileImageUrl(
         widget.ownerId,
+        storagePath: _profileImageStoragePath,
       );
       if (url == null || !mounted) return;
       setState(() => _profileImageUrl = url);
+      if (_profileImageStoragePath == null) {
+        final storagePath = widget.profileImageRepository.storagePathForOwner(
+          widget.ownerId,
+        );
+        await widget.workoutRepository.setPreference(
+          widget.ownerId,
+          'profile_avatar_storage_path',
+          storagePath,
+        );
+        if (mounted) setState(() => _profileImageStoragePath = storagePath);
+      }
       await widget.workoutRepository.setPreference(
         widget.ownerId,
         'profile_image_url',
         url,
       );
+    } on FormatException catch (error) {
+      if (mounted) showGymToast(context, error.message);
     } on FirebaseException catch (error) {
       if (mounted) {
         showGymToast(
@@ -191,14 +225,30 @@ class _PerfilViewState extends State<PerfilView> {
         localPath: localPath,
       );
       if (url == null) return;
+      final storagePath = widget.profileImageRepository.storagePathForOwner(
+        widget.ownerId,
+      );
+      final pathSave = await widget.workoutRepository.setPreference(
+        widget.ownerId,
+        'profile_avatar_storage_path',
+        storagePath,
+      );
       await widget.workoutRepository.setPreference(
         widget.ownerId,
         'profile_image_url',
         url,
       );
       if (!mounted) return;
-      setState(() => _profileImageUrl = url);
-      showGymToast(context, 'Foto guardada y sincronizada con Firebase.');
+      setState(() {
+        _profileImageUrl = url;
+        _profileImageStoragePath = storagePath;
+      });
+      showGymToast(
+        context,
+        pathSave.syncStatus == CloudSyncStatus.pending
+            ? 'Foto subida; la referencia quedó pendiente de sincronización.'
+            : 'Foto guardada y sincronizada con Firebase.',
+      );
     } on PlatformException catch (error) {
       if (mounted) {
         showGymToast(
@@ -263,7 +313,7 @@ class _PerfilViewState extends State<PerfilView> {
 
   Future<void> _savePreferences() async {
     try {
-      await Future.wait([
+      final results = await Future.wait([
         widget.workoutRepository.setPreference(
           widget.ownerId,
           'rest_seconds',
@@ -301,7 +351,15 @@ class _PerfilViewState extends State<PerfilView> {
         ),
       ]);
       if (mounted) {
-        showGymToast(context, 'Preferencias guardadas en el dispositivo.');
+        final hasPendingSync = results.any(
+          (result) => result.syncStatus == CloudSyncStatus.pending,
+        );
+        final message = widget.workoutRepository.cloudDataSource == null
+            ? 'Preferencias guardadas en este dispositivo.'
+            : hasPendingSync
+            ? 'Preferencias guardadas localmente; sincronización pendiente.'
+            : 'Preferencias guardadas y sincronizadas con Firebase.';
+        showGymToast(context, message);
       }
     } on DatabaseException {
       if (mounted) {
@@ -481,9 +539,7 @@ class _PerfilViewState extends State<PerfilView> {
                     ),
                   ],
                 ),
-                child: ClipOval(
-                  child: _profileAvatarImage(),
-                ),
+                child: ClipOval(child: _profileAvatarImage()),
               ),
               Positioned(
                 bottom: 0,
@@ -650,7 +706,10 @@ class _PerfilViewState extends State<PerfilView> {
                     color: AppColors.primaryLight,
                   ),
                   const SizedBox(width: 8),
-                  Text('Mis planes guardados', style: AppText.headlineSm(size: 14)),
+                  Text(
+                    'Mis planes guardados',
+                    style: AppText.headlineSm(size: 14),
+                  ),
                   const Spacer(),
                   Text(
                     '${plans.length}',

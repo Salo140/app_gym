@@ -23,11 +23,13 @@ class WorkoutPlan {
     required this.name,
     required this.goal,
     required this.days,
+    this.exerciseIds = const [],
   });
 
   final String name;
   final String goal;
   final int days;
+  final List<String> exerciseIds;
 }
 
 class PlanSummaryArguments {

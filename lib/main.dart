@@ -18,6 +18,7 @@ import 'data/repositories/nutrition_repository.dart';
 import 'data/repositories/profile_image_repository.dart';
 import 'data/repositories/workout_repository.dart';
 import 'models/models.dart';
+import 'models/saved_hydration_entry.dart';
 import 'theme/app_colors.dart';
 import 'theme/app_text.dart';
 import 'screens/entrenar_screen.dart';
@@ -172,31 +173,82 @@ class _AppShellState extends State<AppShell> {
   TabType _activeTab = TabType.inicio;
   int _streakDays = 0;
   double _waterLitres = 0;
+  bool _isSyncing = false;
+  bool _syncBannerVisible = false;
 
   @override
   void initState() {
     super.initState();
+    widget.workoutRepository.syncNotice.addListener(_updateSyncBanner);
     _loadWater();
     _loadStreak();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncPending());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _updateSyncBanner();
+      _syncPending();
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.workoutRepository.syncNotice.removeListener(_updateSyncBanner);
+    super.dispose();
+  }
+
+  void _updateSyncBanner() {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+
+    final notice = widget.workoutRepository.syncNotice.value;
+    if (notice == null) {
+      if (_syncBannerVisible) messenger.hideCurrentMaterialBanner();
+      _syncBannerVisible = false;
+      return;
+    }
+
+    if (_syncBannerVisible) messenger.hideCurrentMaterialBanner();
+    messenger.showMaterialBanner(
+      MaterialBanner(
+        leading: const Icon(
+          Icons.cloud_off_outlined,
+          color: AppColors.primaryLight,
+        ),
+        content: Text(
+          notice,
+          style: AppText.bodySm(color: AppColors.onSurface),
+        ),
+        backgroundColor: AppColors.surfaceHigh,
+        actions: widget.workoutRepository.cloudDataSource == null
+            ? [
+                TextButton(
+                  onPressed: _dismissSyncBanner,
+                  child: const Text('Entendido'),
+                ),
+              ]
+            : [
+                TextButton(
+                  onPressed: () => _syncPending(),
+                  child: const Text('Reintentar'),
+                ),
+              ],
+      ),
+    );
+    _syncBannerVisible = true;
+  }
+
+  void _dismissSyncBanner() {
+    ScaffoldMessenger.maybeOf(context)?.hideCurrentMaterialBanner();
+    _syncBannerVisible = false;
   }
 
   Future<void> _syncPending() async {
+    if (_isSyncing) return;
+    _isSyncing = true;
     try {
       final ownerId = widget.authRepository.userId;
-      final errors = <String>[
-        ...await widget.workoutRepository.syncPending(ownerId),
-      ];
-      errors.addAll(await widget.workoutRepository.refreshFromCloud(ownerId));
-      if (errors.isNotEmpty && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Algunos datos siguen pendientes de sincronización: ${errors.first}',
-            ),
-          ),
-        );
-      }
+      await widget.workoutRepository.syncPending(ownerId);
+      await widget.workoutRepository.refreshFromCloud(ownerId);
+      await _loadWater();
     } on DatabaseException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -205,19 +257,19 @@ class _AppShellState extends State<AppShell> {
           ),
         );
       }
+    } finally {
+      _isSyncing = false;
     }
   }
 
   Future<void> _loadWater() async {
     try {
-      final value = await widget.workoutRepository.getPreference(
+      final litres = await widget.workoutRepository.getHydrationLitres(
         widget.authRepository.userId,
-        'water_litres',
+        DateTime.now(),
       );
-      if (value == null || !mounted) return;
-      final litres = double.tryParse(value);
-      if (litres == null || litres < 0 || litres > 4) return;
-      setState(() => _waterLitres = litres);
+      if (!mounted) return;
+      setState(() => _waterLitres = litres.clamp(0, 4).toDouble());
     } on DatabaseException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -234,12 +286,10 @@ class _AppShellState extends State<AppShell> {
       final sessions = await widget.workoutRepository.getSessions(
         widget.authRepository.userId,
       );
-      final sessionDays = sessions
-          .map((session) {
-            final date = session.completedAt.toLocal();
-            return DateTime(date.year, date.month, date.day);
-          })
-          .toSet();
+      final sessionDays = sessions.map((session) {
+        final date = session.completedAt.toLocal();
+        return DateTime(date.year, date.month, date.day);
+      }).toSet();
       final now = DateTime.now();
       var day = DateTime(now.year, now.month, now.day);
       if (!sessionDays.contains(day)) {
@@ -268,13 +318,20 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _addWater() async {
-    final next = double.parse((_waterLitres + 0.25).toStringAsFixed(2));
-    final updated = next > 4.0 ? 4.0 : next;
+    final updated = (_waterLitres + 0.25).clamp(0, 4).toDouble();
+    final amount = double.parse((updated - _waterLitres).toStringAsFixed(2));
+    if (amount <= 0) return;
+    final recordedAt = DateTime.now();
     try {
-      await widget.workoutRepository.setPreference(
-        widget.authRepository.userId,
-        'water_litres',
-        updated.toStringAsFixed(2),
+      await widget.workoutRepository.saveHydrationEntry(
+        SavedHydrationEntry(
+          id:
+              '${widget.authRepository.userId}_water_'
+              '${recordedAt.microsecondsSinceEpoch}',
+          ownerId: widget.authRepository.userId,
+          amountLitres: amount,
+          recordedAt: recordedAt,
+        ),
       );
       if (mounted) setState(() => _waterLitres = updated);
     } on DatabaseException {
@@ -308,6 +365,7 @@ class _AppShellState extends State<AppShell> {
           onTabSelected: _setTab,
           ownerId: widget.authRepository.userId,
           workoutRepository: widget.workoutRepository,
+          completionNotifier: widget.notificationService,
         );
       case TabType.nutriguia:
         return NutriGuiaView(
@@ -318,7 +376,9 @@ class _AppShellState extends State<AppShell> {
       case TabType.progreso:
         return ProgresoView(
           ownerId: widget.authRepository.userId,
+          email: widget.authRepository.email,
           workoutRepository: widget.workoutRepository,
+          onTabSelected: _setTab,
         );
       case TabType.perfil:
         return PerfilView(
@@ -336,8 +396,8 @@ class _AppShellState extends State<AppShell> {
                 builder: (_) => LoginScreen(
                   onLogin: (_) {},
                   authRepository: widget.authRepository,
-                  onAuthenticated: (loginContext) =>
-                      Navigator.of(loginContext).pushReplacement(
+                  onAuthenticated: (loginContext) => Navigator.of(loginContext)
+                      .pushReplacement(
                         MaterialPageRoute<void>(
                           builder: (_) => AppShell(
                             authRepository: widget.authRepository,

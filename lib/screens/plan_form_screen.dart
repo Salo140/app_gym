@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../data/mock_data.dart';
 import '../data/repositories/workout_repository.dart';
 import '../models/workout_plan.dart';
 import '../theme/app_colors.dart';
@@ -23,6 +24,8 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
   final _nameController = TextEditingController();
   String? _goal;
   int? _days;
+  Set<String> _selectedExerciseIds = {};
+  String? _exerciseSelectionError;
 
   @override
   void dispose() {
@@ -34,12 +37,23 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_selectedExerciseIds.isEmpty) {
+      setState(() {
+        _exerciseSelectionError = 'Selecciona al menos un ejercicio.';
+      });
+      return;
+    }
     if (_isSaving) return;
     setState(() => _isSaving = true);
+    final routine = buildWorkoutRoutine(_goal!);
     final plan = WorkoutPlan(
       name: _nameController.text.trim(),
       goal: _goal!,
       days: _days!,
+      exerciseIds: routine
+          .where((exercise) => _selectedExerciseIds.contains(exercise.id))
+          .map((exercise) => exercise.id)
+          .toList(growable: false),
     );
     SaveWorkoutResult? saveResult;
     try {
@@ -68,8 +82,31 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
     );
   }
 
+  void _selectGoal(String? goal) {
+    if (goal == null) return;
+    setState(() {
+      _goal = goal;
+      _selectedExerciseIds = buildWorkoutRoutine(goal)
+          .map((exercise) => exercise.id)
+          .toSet();
+      _exerciseSelectionError = null;
+    });
+  }
+
+  void _toggleExercise(String exerciseId, bool? selected) {
+    setState(() {
+      if (selected == true) {
+        _selectedExerciseIds.add(exerciseId);
+      } else {
+        _selectedExerciseIds.remove(exerciseId);
+      }
+      _exerciseSelectionError = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final exerciseSelectionError = _exerciseSelectionError;
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -99,21 +136,52 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
               DropdownButtonFormField<String>(
                 initialValue: _goal,
                 decoration: const InputDecoration(labelText: 'Objetivo'),
-                items: const [
-                  DropdownMenuItem(value: 'Fuerza', child: Text('Fuerza')),
-                  DropdownMenuItem(
-                    value: 'Masa muscular',
-                    child: Text('Masa muscular'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'Resistencia',
-                    child: Text('Resistencia'),
-                  ),
-                ],
-                onChanged: (value) => setState(() => _goal = value),
+                items: workoutGoals
+                    .map(
+                      (goal) =>
+                          DropdownMenuItem(value: goal, child: Text(goal)),
+                    )
+                    .toList(growable: false),
+                onChanged: _selectGoal,
                 validator: (value) =>
                     value == null ? 'Selecciona un objetivo' : null,
               ),
+              if (_goal != null) ...[
+                const SizedBox(height: 14),
+                Text(
+                  'Ejercicios incluidos',
+                  style: AppText.labelMd(
+                    color: AppColors.primaryLight,
+                    size: 13,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'La rutina se carga según el objetivo; puedes ajustar los ejercicios.',
+                  style: AppText.bodySm(size: 11),
+                ),
+                for (final exercise in buildWorkoutRoutine(_goal!))
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _selectedExerciseIds.contains(exercise.id),
+                    onChanged: (selected) =>
+                        _toggleExercise(exercise.id, selected),
+                    title: Text(exercise.name),
+                    subtitle: Text(
+                      '${exercise.targetMuscle} · ${exercise.sets.length} series',
+                      style: AppText.bodySm(size: 11),
+                    ),
+                  ),
+                if (exerciseSelectionError != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    exerciseSelectionError,
+                    style: AppText.bodySm(color: AppColors.error, size: 12),
+                  ),
+                ],
+              ],
               const SizedBox(height: 14),
               DropdownButtonFormField<int>(
                 initialValue: _days,

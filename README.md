@@ -14,13 +14,14 @@ Programación Móvil (IF2004), grupo 601.
 
 ## Requisitos
 
-- Flutter **3.47.7 stable**
-- Dart **3.13.5**
+- Versiones objetivo del curso: Flutter **3.47.7 stable** y Dart **3.13.5**.
 - Chrome, Android o iOS para ejecutar la app (navegador, emulador o dispositivo
   real).
 
-La restricción de Dart del proyecto es `^3.13.0`. El proyecto se valida con las
-versiones exactas indicadas arriba.
+La restricción de Dart del proyecto es `^3.13.0`. La validación ejecutada para
+esta revisión usó Flutter 3.50.1 y Dart 3.14.0; si la entrega exige las
+versiones objetivo exactas, repite `flutter test` y `flutter analyze` con esas
+versiones antes de presentarla.
 
 ## Ejecutar
 
@@ -90,8 +91,8 @@ configuración y están ignorados por Git. En el repositorio solo se conserva el
 archivo de ejemplo sin valores.
 
 Al usar Firebase, cada cuenta crea su perfil de autenticación y solo puede leer
-y escribir documentos bajo `users/{uid}`. Las reglas de Firestore limitan las
-colecciones a planes y sesiones pertenecientes al usuario autenticado.
+y escribir documentos bajo `users/{uid}`. Las reglas de Firestore limitan
+planes, sesiones, preferencias del perfil e hidratación al usuario autenticado.
 Las reglas de Storage limitan cada foto a su propietario autenticado y a un
 máximo de 5 MB. No publiques reglas abiertas.
 
@@ -103,24 +104,39 @@ máximo de 5 MB. No publiques reglas abiertas.
 - **Almacenamiento local:** SQLite guarda planes, sesiones con sus series,
   preferencias del perfil, hidratación, selección del plato y respuestas
   recientes de la API. Los registros se filtran por identificador de usuario.
-- **Nube:** Firestore conserva planes y sesiones asociados al `uid`. La app
-  guarda primero en SQLite, muestra si la sincronización queda pendiente y
-  vuelve a intentar al abrir una sesión autenticada.
+- **Nube:** Firestore conserva planes, sesiones, preferencias permitidas del
+  perfil y registros de hidratación asociados al `uid`. La app guarda primero
+  en SQLite, muestra si la sincronización queda pendiente y vuelve a intentar
+  al abrir una sesión autenticada. Los cambios de preferencias se combinan por
+  campo y cada registro de agua tiene un ID estable para evitar duplicados al
+  reintentar. Cada plan guarda su objetivo, frecuencia y los IDs de ejercicios
+  elegidos en `users/{uid}/plans`.
+- **Rutinas y planes:** el catálogo de ejercicios permanece dentro de la app.
+  Al elegir un objetivo para un plan, sus ejercicios se seleccionan por
+  defecto y se pueden ajustar. Entrenar permite cargar un plan guardado y
+  aplicar solo sus ejercicios; los planes anteriores sin selección cargan la
+  rutina completa de su objetivo.
 - **Foto de perfil:** se puede elegir una imagen desde la galería. Se conserva
   localmente y, cuando Firebase Storage está configurado, se sube a
-  `users/{uid}/profile/avatar.jpg`. Sin Storage activo, el resto de la app sigue
-  funcionando en modo demo y la foto queda en el dispositivo.
-- **Notificaciones:** desde Perfil se puede enviar una notificación local de
-  prueba; Android/iOS solicitan permiso al usuario. No se envían notificaciones
-  push remotas.
+  `users/{uid}/profile/avatar.jpg`; Firestore conserva solo la ruta del objeto,
+  nunca la ruta local del teléfono ni la URL de descarga. Sin Storage activo,
+  el resto de la app sigue funcionando y la foto queda en el dispositivo.
+- **Notificaciones:** al guardar una sesión completada se intenta mostrar una
+  notificación local en Android/iOS; también hay una acción de prueba en Inicio
+  y Perfil. El sistema solicita permiso cuando hace falta. No se envían
+  notificaciones push remotas.
 - **API:** NutriGuía consulta el catálogo abierto de
   [Open Food Facts](https://world.openfoodfacts.org/). La búsqueda tiene un
   timeout de 8 segundos y sus resultados se guardan en la caché local para
   consultarlos sin conexión.
 - **Sin conexión:** se pueden consultar los datos locales, registrar sesiones,
-  crear planes y cambiar preferencias. Crear una cuenta o iniciar sesión por
+  crear planes, cambiar preferencias y guardar hidratación. El perfil, las
+  preferencias sincronizables y los registros de agua pendientes se reintentan
+  al recuperar conexión. Crear una cuenta o iniciar sesión por
   primera vez necesita acceso a Firebase; las búsquedas nuevas necesitan
-  internet, salvo que exista una respuesta guardada para esa consulta.
+  internet, salvo que exista una respuesta guardada para esa consulta. Si
+  Firebase no está disponible, un aviso persistente indica que se están usando
+  datos locales y permite reintentar la sincronización.
 
 Los alimentos y rutinas preincluidos son contenido educativo de ejemplo. La
 NutriGuía no diagnostica ni reemplaza la orientación profesional.
@@ -148,6 +164,7 @@ release; el APK debug sí se puede usar para pruebas locales.
 ## Arquitectura
 
 - `lib/screens/` y `lib/widgets/`: presentación y componentes.
+- `lib/domain/`: casos de uso y contratos de notificaciones de dominio.
 - `lib/models/`: entidades y modelos de datos.
 - `lib/data/local/`: esquema y acceso SQLite.
 - `lib/data/remote/`: Firebase y Firestore.

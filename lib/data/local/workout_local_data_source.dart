@@ -1,4 +1,5 @@
 import '../../models/saved_workout.dart';
+import '../../models/saved_hydration_entry.dart';
 
 abstract interface class WorkoutLocalDataSource {
   Future<void> savePlan(SavedWorkoutPlan plan, {required bool synced});
@@ -12,5 +13,21 @@ abstract interface class WorkoutLocalDataSource {
   Future<bool> hasPendingSession(String id, String ownerId);
   Future<void> markSessionSynced(String id, String ownerId);
   Future<String?> getPreference(String ownerId, String key);
-  Future<void> setPreference(String ownerId, String key, String value);
+  Future<Map<String, String>> getPendingPreferences(String ownerId);
+  Future<bool> hasPendingPreference(String ownerId, String key);
+  Future<void> setPreference(
+    String ownerId,
+    String key,
+    String value, {
+    required bool synced,
+  });
+  Future<void> markPreferencesSynced(String ownerId, Iterable<String> keys);
+  Future<void> saveHydrationEntry(
+    SavedHydrationEntry entry, {
+    required bool synced,
+  });
+  Future<List<SavedHydrationEntry>> getHydrationEntries(String ownerId);
+  Future<List<SavedHydrationEntry>> getPendingHydrationEntries(String ownerId);
+  Future<bool> hasPendingHydrationEntry(String id, String ownerId);
+  Future<void> markHydrationEntrySynced(String id, String ownerId);
 }

@@ -9,6 +9,9 @@ class ProfileImageRepository {
 
   bool get cloudConfigured => storage != null;
 
+  String storagePathForOwner(String ownerId) =>
+      'users/$ownerId/profile/avatar.jpg';
+
   Future<String?> uploadProfileImage({
     required String ownerId,
     required String localPath,
@@ -17,9 +20,7 @@ class ProfileImageRepository {
     if (storageInstance == null) return null;
 
     final image = File(localPath);
-    final reference = storageInstance.ref().child(
-      'users/$ownerId/profile/avatar.jpg',
-    );
+    final reference = storageInstance.ref().child(storagePathForOwner(ownerId));
     final upload = await reference.putFile(
       image,
       SettableMetadata(contentType: 'image/jpeg'),
@@ -27,15 +28,21 @@ class ProfileImageRepository {
     return upload.ref.getDownloadURL();
   }
 
-  Future<String?> getProfileImageUrl(String ownerId) async {
+  Future<String?> getProfileImageUrl(
+    String ownerId, {
+    String? storagePath,
+  }) async {
     final storageInstance = storage;
     if (storageInstance == null) return null;
+    final expectedPath = storagePathForOwner(ownerId);
+    if (storagePath != null && storagePath != expectedPath) {
+      throw const FormatException(
+        'La ruta de la foto no corresponde al perfil de esta cuenta.',
+      );
+    }
 
     try {
-      return await storageInstance
-          .ref()
-          .child('users/$ownerId/profile/avatar.jpg')
-          .getDownloadURL();
+      return await storageInstance.ref().child(expectedPath).getDownloadURL();
     } on FirebaseException catch (error) {
       if (error.code == 'object-not-found') return null;
       rethrow;
