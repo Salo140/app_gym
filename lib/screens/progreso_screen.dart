@@ -7,13 +7,11 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/models.dart';
 import '../models/saved_workout.dart';
-import '../domain/use_cases/calculate_progress_summary.dart';
 import '../data/repositories/workout_repository.dart';
+import '../viewmodels/progress_view_model.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../widgets/common.dart';
-
-enum _Period { semanal, mensual, historico }
 
 class _DayBar {
   const _DayBar({
@@ -55,113 +53,91 @@ class ProgresoView extends StatefulWidget {
 }
 
 class _ProgresoViewState extends State<ProgresoView> {
-  _Period _period = _Period.semanal;
-  String _feedback = 'Finaliza una sesión para consultar tu evolución.';
-  final Map<String, bool> _openSessions = {};
-  Future<List<SavedWorkoutSession>>? _savedSessions;
-  bool _isRefreshing = false;
+  late final ProgressViewModel _viewModel;
+
+  ProgressPeriod get _period => _viewModel.period;
+  String get _feedback => _viewModel.feedback;
+  Map<String, bool> get _openSessions => _viewModel.openSessions;
+  Future<List<SavedWorkoutSession>>? get _savedSessions =>
+      _viewModel.sessionsFuture;
+  bool get _isRefreshing => _viewModel.isRefreshing;
 
   @override
   void initState() {
     super.initState();
-    final repository = widget.workoutRepository;
-    final ownerId = widget.ownerId;
-    if (repository != null && ownerId != null) {
-      _savedSessions = repository.getSessions(ownerId);
-    }
+    _viewModel = ProgressViewModel(
+      repository: widget.workoutRepository,
+      ownerId: widget.ownerId,
+    );
   }
 
-  void _selectPeriod(_Period p) {
-    setState(() {
-      _period = p;
-      _feedback = 'Selecciona una barra para ver el volumen registrado.';
-    });
+  void _selectPeriod(ProgressPeriod period) => _viewModel.selectPeriod(period);
+
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
 
   Future<void> _refreshSessions() async {
-    final repository = widget.workoutRepository;
-    final ownerId = widget.ownerId;
-    if (repository == null || ownerId == null || _isRefreshing) return;
-
-    setState(() => _isRefreshing = true);
-    try {
-      final syncErrors = <String>[
-        ...await repository.syncPending(ownerId),
-        ...await repository.refreshFromCloud(ownerId),
-      ];
-      final sessions = repository.getSessions(ownerId);
-      await sessions;
-      if (!mounted) return;
-      setState(() {
-        _savedSessions = sessions;
-      });
-      if (syncErrors.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'No se pudo completar la sincronización: ${syncErrors.first}',
-            ),
+    final result = await _viewModel.refreshSessions();
+    if (!mounted || result == null) return;
+    if (result.historyLoadFailed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo actualizar el historial de sesiones.'),
+        ),
+      );
+    } else if (result.syncError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'No se pudo completar la sincronización: ${result.syncError}',
           ),
-        );
-      }
-    } on DatabaseException {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No se pudo actualizar el historial de sesiones.'),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isRefreshing = false);
+        ),
+      );
     }
   }
 
-  Future<void> _toggleAllSessions() async {
-    final sessions = await _savedSessions ?? const <SavedWorkoutSession>[];
-    if (!mounted) return;
-    final anyClosed = sessions.any((item) => _openSessions[item.id] != true);
-    setState(() {
-      for (final item in sessions) {
-        _openSessions[item.id] = anyClosed;
-      }
-    });
-  }
+  Future<void> _toggleAllSessions() => _viewModel.toggleAllSessions();
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      body: ContentShell(
-        child: RefreshIndicator(
-          onRefresh: _refreshSessions,
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(
-              20,
-              topInset(context) + 8,
-              20,
-              bottomInset(context),
-            ),
-            children: [
-              _header(),
-              const SizedBox(height: 16),
-              _keyMetrics(),
-              const SizedBox(height: 16),
-              _volumeChart(),
-              const SizedBox(height: 16),
-              _personalRecords(),
-              const SizedBox(height: 16),
-              _badges(),
-              const SizedBox(height: 16),
-              _history(),
-              const SizedBox(height: 20),
-              PrimaryButton(
-                label: 'Compartir Resumen de Medallas',
-                icon: Symbols.share,
-                onPressed: _openShareDialog,
+    return AnimatedBuilder(
+      animation: _viewModel,
+      builder: (context, _) => Scaffold(
+        backgroundColor: AppColors.background,
+        body: ContentShell(
+          child: RefreshIndicator(
+            onRefresh: _refreshSessions,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                topInset(context) + 8,
+                20,
+                bottomInset(context),
               ),
-            ],
+              children: [
+                _header(),
+                const SizedBox(height: 16),
+                _keyMetrics(),
+                const SizedBox(height: 16),
+                _volumeChart(),
+                const SizedBox(height: 16),
+                _personalRecords(),
+                const SizedBox(height: 16),
+                _badges(),
+                const SizedBox(height: 16),
+                _history(),
+                const SizedBox(height: 20),
+                PrimaryButton(
+                  label: 'Compartir Resumen de Medallas',
+                  icon: Symbols.share,
+                  onPressed: _openShareDialog,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -219,9 +195,9 @@ class _ProgresoViewState extends State<ProgresoView> {
           ),
           child: Row(
             children: [
-              _periodButton(_Period.semanal, 'Semanal'),
-              _periodButton(_Period.mensual, 'Mensual'),
-              _periodButton(_Period.historico, 'Histórico'),
+              _periodButton(ProgressPeriod.semanal, 'Semanal'),
+              _periodButton(ProgressPeriod.mensual, 'Mensual'),
+              _periodButton(ProgressPeriod.historico, 'Histórico'),
             ],
           ),
         ),
@@ -229,7 +205,7 @@ class _ProgresoViewState extends State<ProgresoView> {
     );
   }
 
-  Widget _periodButton(_Period p, String label) {
+  Widget _periodButton(ProgressPeriod p, String label) {
     final selected = _period == p;
     return Expanded(
       child: GestureDetector(
@@ -397,11 +373,12 @@ class _ProgresoViewState extends State<ProgresoView> {
         .where((session) {
           final date = session.completedAt.toLocal();
           return switch (_period) {
-            _Period.semanal =>
+            ProgressPeriod.semanal =>
               !date.isBefore(weekStart) &&
                   date.isBefore(weekStart.add(const Duration(days: 7))),
-            _Period.mensual => date.year == now.year && date.month == now.month,
-            _Period.historico => true,
+            ProgressPeriod.mensual =>
+              date.year == now.year && date.month == now.month,
+            ProgressPeriod.historico => true,
           };
         })
         .toList(growable: false);
@@ -412,7 +389,7 @@ class _ProgresoViewState extends State<ProgresoView> {
     final today = DateTime(now.year, now.month, now.day);
     final volumes = <({String label, String feedback, double volume})>[];
     switch (_period) {
-      case _Period.semanal:
+      case ProgressPeriod.semanal:
         final start = today.subtract(Duration(days: now.weekday - 1));
         for (var index = 0; index < 7; index++) {
           final date = start.add(Duration(days: index));
@@ -429,7 +406,7 @@ class _ProgresoViewState extends State<ProgresoView> {
             volume: volume,
           ));
         }
-      case _Period.mensual:
+      case ProgressPeriod.mensual:
         final monthStart = DateTime(now.year, now.month, 1);
         for (var index = 0; index < 5; index++) {
           final start = monthStart.add(Duration(days: index * 7));
@@ -450,7 +427,7 @@ class _ProgresoViewState extends State<ProgresoView> {
             volume: volume,
           ));
         }
-      case _Period.historico:
+      case ProgressPeriod.historico:
         final recent = sessions.toList()
           ..sort((a, b) => a.completedAt.compareTo(b.completedAt));
         final items = recent.length > 7
@@ -539,14 +516,11 @@ class _ProgresoViewState extends State<ProgresoView> {
                   children: [
                     const PulseDot(size: 8),
                     const SizedBox(width: 6),
-                    Text(
-                      switch (_period) {
-                        _Period.semanal => 'Semana actual',
-                        _Period.mensual => 'Mes actual',
-                        _Period.historico => 'Histórico',
-                      },
-                      style: AppText.labelSm(size: 11),
-                    ),
+                    Text(switch (_period) {
+                      ProgressPeriod.semanal => 'Semana actual',
+                      ProgressPeriod.mensual => 'Mes actual',
+                      ProgressPeriod.historico => 'Histórico',
+                    }, style: AppText.labelSm(size: 11)),
                   ],
                 ),
               ),
@@ -610,7 +584,7 @@ class _ProgresoViewState extends State<ProgresoView> {
   Widget _buildBar(_DayBar bar) {
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _feedback = bar.feedback),
+        onTap: () => _viewModel.selectFeedback(bar.feedback),
         behavior: HitTestBehavior.opaque,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -1182,7 +1156,7 @@ class _ProgresoViewState extends State<ProgresoView> {
         child: Column(
           children: [
             InkWell(
-              onTap: () => setState(() => _openSessions[item.id] = !isOpen),
+              onTap: () => _viewModel.toggleSession(item.id),
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Row(
@@ -1361,9 +1335,8 @@ class _ProgresoViewState extends State<ProgresoView> {
 
   // ---------------------------------------------------------- compartir
   Future<void> _openShareDialog() async {
-    List<SavedWorkoutSession> sessions;
     try {
-      sessions = await _savedSessions ?? const <SavedWorkoutSession>[];
+      await _savedSessions;
     } on DatabaseException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1381,7 +1354,7 @@ class _ProgresoViewState extends State<ProgresoView> {
         ? email.substring(0, email.indexOf('@'))
         : email;
     final athleteName = accountName.isEmpty ? 'Usuario' : accountName;
-    final summary = const CalculateProgressSummaryUseCase()(sessions);
+    final summary = _viewModel.summary;
     final unlockedBadges = summary.unlockedBadgeCount;
     final volumeLabel = '${_thousands(summary.totalVolumeKg.round())} kg';
     final sessionLabel = summary.sessionCount == 1

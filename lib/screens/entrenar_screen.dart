@@ -1,9 +1,5 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:sqflite/sqflite.dart';
 
 import '../data/mock_data.dart';
 import '../data/repositories/workout_repository.dart';
@@ -14,6 +10,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../widgets/common.dart';
 import '../widgets/plan_components.dart';
+import '../viewmodels/training_view_model.dart';
 import 'plan_form_screen.dart';
 
 /// Equivale a `EntrenarView.tsx`.
@@ -36,82 +33,42 @@ class EntrenarView extends StatefulWidget {
 }
 
 class _EntrenarViewState extends State<EntrenarView> {
-  String _selectedGoal = 'Hipertrofia';
-  List<Exercise> _routine = buildWorkoutRoutine('Hipertrofia');
-  int _selectedExerciseIndex = 0;
+  late final TrainingViewModel _viewModel;
 
-  Exercise get _exercise => _routine[_selectedExerciseIndex];
-
-  // Cronómetro de sesión
-  int _sessionSeconds = 0;
-  bool _isSessionRunning = true;
-  Timer? _sessionTimer;
-
-  // Serie activa
-  int _activeSetId = 1;
-  double _activeWeight = 50;
-  int _activeReps = 12;
-
-  // Descanso
-  bool _showRestWidget = false;
-  int _restSeconds = 90;
-  int _totalRestSeconds = 90;
-  bool _isRestPaused = false;
-  Timer? _restTimer;
-
-  bool _workoutFinished = false;
-  String? _completionMessage;
-  Future<List<SavedWorkoutPlan>>? _savedPlans;
-
-  int get _completedSetCount => _routine.fold(
-    0,
-    (count, exercise) =>
-        count + exercise.sets.where((set) => set.completed).length,
-  );
-
-  double get _completedVolumeKg => _routine.fold<double>(
-    0,
-    (volume, exercise) =>
-        volume +
-        exercise.sets
-            .where((set) => set.completed)
-            .fold(0, (total, set) => total + set.weight * set.reps),
-  );
-
-  int get _completedExerciseCount => _routine
-      .where(
-        (exercise) =>
-            exercise.sets.isNotEmpty &&
-            exercise.sets.every((set) => set.completed),
-      )
-      .length;
+  String get _selectedGoal => _viewModel.selectedGoal;
+  List<Exercise> get _routine => _viewModel.routine;
+  int get _selectedExerciseIndex => _viewModel.selectedExerciseIndex;
+  Exercise get _exercise => _viewModel.exercise;
+  int get _sessionSeconds => _viewModel.sessionSeconds;
+  bool get _isSessionRunning => _viewModel.isSessionRunning;
+  int get _activeSetId => _viewModel.activeSetId;
+  double get _activeWeight => _viewModel.activeWeight;
+  int get _activeReps => _viewModel.activeReps;
+  bool get _showRestWidget => _viewModel.showRestWidget;
+  int get _restSeconds => _viewModel.restSeconds;
+  int get _totalRestSeconds => _viewModel.totalRestSeconds;
+  bool get _isRestPaused => _viewModel.isRestPaused;
+  bool get _workoutFinished => _viewModel.workoutFinished;
+  String? get _completionMessage => _viewModel.completionMessage;
+  String? get _saveErrorMessage => _viewModel.saveErrorMessage;
+  Future<List<SavedWorkoutPlan>>? get _savedPlans => _viewModel.savedPlans;
+  int get _completedSetCount => _viewModel.completedSetCount;
+  double get _completedVolumeKg => _viewModel.completedVolumeKg;
+  int get _completedExerciseCount => _viewModel.completedExerciseCount;
 
   @override
   void initState() {
     super.initState();
-    final repository = widget.workoutRepository;
-    final ownerId = widget.ownerId;
-    if (repository != null && ownerId != null) {
-      _savedPlans = repository.getPlans(ownerId);
-    }
-    _sessionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      if (_isSessionRunning && !_workoutFinished) {
-        setState(() => _sessionSeconds += 1);
-      }
-    });
-    _restTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      if (!_isRestPaused && _showRestWidget && _restSeconds > 0) {
-        setState(() => _restSeconds -= 1);
-      }
-    });
+    _viewModel = TrainingViewModel(
+      ownerId: widget.ownerId,
+      workoutRepository: widget.workoutRepository,
+      completionNotifier: widget.completionNotifier,
+    );
   }
 
   @override
   void dispose() {
-    _sessionTimer?.cancel();
-    _restTimer?.cancel();
+    _viewModel.dispose();
     super.dispose();
   }
 
@@ -125,42 +82,12 @@ class _EntrenarViewState extends State<EntrenarView> {
       value % 1 == 0 ? value.toStringAsFixed(0) : value.toStringAsFixed(1);
 
   // ------------------------------------------------------------- acciones
-  void _adjustWeight(double delta) {
-    setState(() {
-      _activeWeight = (_activeWeight + delta).clamp(0, 999).toDouble();
-      _activeWeight = double.parse(_activeWeight.toStringAsFixed(1));
-    });
-  }
+  void _adjustWeight(double delta) => _viewModel.adjustWeight(delta);
 
-  void _adjustReps(int delta) {
-    setState(() {
-      final next = _activeReps + delta;
-      _activeReps = next < 1 ? 1 : (next > 999 ? 999 : next);
-    });
-  }
+  void _adjustReps(int delta) => _viewModel.adjustReps(delta);
 
   void _logActiveSet() {
-    final current = _exercise.sets.firstWhere((s) => s.id == _activeSetId);
-    setState(() {
-      current.weight = _activeWeight;
-      current.reps = _activeReps;
-      current.completed = true;
-
-      final nextIndex = _exercise.sets.indexWhere(
-        (s) => s.id == _activeSetId + 1,
-      );
-      if (nextIndex != -1) {
-        final next = _exercise.sets[nextIndex];
-        _activeSetId = next.id;
-        _activeWeight = next.weight;
-        _activeReps = next.reps;
-      }
-
-      _restSeconds = 90;
-      _totalRestSeconds = 90;
-      _isRestPaused = false;
-      _showRestWidget = true;
-    });
+    final current = _viewModel.logActiveSet();
 
     showGymToast(
       context,
@@ -168,51 +95,25 @@ class _EntrenarViewState extends State<EntrenarView> {
     );
   }
 
-  void _toggleSetCompleted(ExerciseSet set) {
-    setState(() {
-      set.completed = !set.completed;
-      if (set.completed) {
-        _restSeconds = 90;
-        _totalRestSeconds = 90;
-        _showRestWidget = true;
-      }
-    });
-  }
+  void _toggleSetCompleted(ExerciseSet set) =>
+      _viewModel.toggleSetCompleted(set);
 
   Future<void> _selectWorkoutGoal(String goal) async {
     if (goal == _selectedGoal) return;
     if (!await _confirmRoutineChange() || !mounted) return;
-    _startRoutine(goal, buildWorkoutRoutine(goal));
+    _viewModel.startRoutine(goal, buildWorkoutRoutine(goal));
   }
 
   Future<void> _selectSavedPlan(SavedWorkoutPlan savedPlan) async {
-    final goal = savedPlan.plan.goal == 'Masa muscular'
-        ? 'Hipertrofia'
-        : savedPlan.plan.goal;
-    if (!workoutGoals.contains(goal)) {
-      showGymToast(context, 'Este plan tiene un objetivo no reconocido.');
+    final resolution = _viewModel.resolveSavedPlan(savedPlan);
+    if (!resolution.isValid) {
+      showGymToast(context, resolution.errorMessage!);
       return;
     }
 
-    final availableExercises = buildWorkoutRoutine(goal);
-    final exerciseIds = savedPlan.plan.exerciseIds;
-    final routine = exerciseIds.isEmpty
-        ? availableExercises
-        : availableExercises
-              .where((exercise) => exerciseIds.contains(exercise.id))
-              .toList(growable: false);
-    if (routine.isEmpty ||
-        (exerciseIds.isNotEmpty && routine.length != exerciseIds.length)) {
-      showGymToast(
-        context,
-        'No se pudieron cargar todos los ejercicios del plan. '
-        'Edita el plan y vuelve a intentarlo.',
-      );
-      return;
-    }
     if (!await _confirmRoutineChange() || !mounted) return;
 
-    _startRoutine(goal, routine);
+    _viewModel.startRoutine(resolution.goal!, resolution.routine!);
     showGymToast(context, 'Rutina "${savedPlan.plan.name}" cargada.');
   }
 
@@ -241,56 +142,11 @@ class _EntrenarViewState extends State<EntrenarView> {
     return discardProgress == true && mounted;
   }
 
-  void _startRoutine(String goal, List<Exercise> routine) {
-    if (routine.isEmpty) return;
-    setState(() {
-      _selectedGoal = goal;
-      _routine = routine;
-      _selectedExerciseIndex = 0;
-      _activeSetId = 1;
-      _activeWeight = routine.first.sets.first.weight;
-      _activeReps = routine.first.sets.first.reps;
-      _sessionSeconds = 0;
-      _isSessionRunning = true;
-      _showRestWidget = false;
-      _restSeconds = 90;
-      _totalRestSeconds = 90;
-      _isRestPaused = false;
-      _completionMessage = null;
-      _workoutFinished = false;
-    });
-  }
-
-  void _selectRoutineExercise(int index) {
-    if (index == _selectedExerciseIndex) return;
-    final exercise = _routine[index];
-    final activeSet = exercise.sets.firstWhere(
-      (set) => !set.completed,
-      orElse: () => exercise.sets.first,
-    );
-    setState(() {
-      _selectedExerciseIndex = index;
-      _activeSetId = activeSet.id;
-      _activeWeight = activeSet.weight;
-      _activeReps = activeSet.reps;
-    });
-  }
+  void _selectRoutineExercise(int index) =>
+      _viewModel.selectRoutineExercise(index);
 
   void _addSet() {
-    final last = _exercise.sets.last;
-    final newId = _exercise.sets.length + 1;
-    setState(() {
-      _exercise.sets.add(
-        ExerciseSet(
-          id: newId,
-          type: _selectedGoal == 'Fuerza' ? 'Fuerza' : 'Efectiva',
-          prevWeight: last.weight,
-          prevReps: last.reps,
-          weight: last.weight,
-          reps: last.reps,
-        ),
-      );
-    });
+    final newId = _viewModel.addSet();
     showGymToast(
       context,
       'Serie adicional #$newId agregada a la lista.',
@@ -299,12 +155,7 @@ class _EntrenarViewState extends State<EntrenarView> {
   }
 
   void _selectAlternative(ExerciseAlternative alt) {
-    setState(() {
-      _exercise.name = alt.name;
-      _exercise.equipment = alt.description.split('·').first.trim();
-      _exercise.image = alt.image;
-      _exercise.tip = 'Variante inteligente: ${alt.description}';
-    });
+    _viewModel.selectAlternative(alt);
     Navigator.of(context).pop();
     showGymToast(
       context,
@@ -315,7 +166,12 @@ class _EntrenarViewState extends State<EntrenarView> {
 
   // --------------------------------------------------------------- build
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _viewModel,
+    builder: (context, _) => _buildScreen(context),
+  );
+
+  Widget _buildScreen(BuildContext context) {
     if (_workoutFinished) {
       return Scaffold(
         backgroundColor: AppColors.background,
@@ -436,13 +292,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                   ),
                 ),
               );
-              final repository = widget.workoutRepository;
-              final ownerId = widget.ownerId;
-              if (mounted && repository != null && ownerId != null) {
-                setState(() {
-                  _savedPlans = repository.getPlans(ownerId);
-                });
-              }
+              if (mounted) _viewModel.reloadPlans();
             },
           ),
         ],
@@ -544,14 +394,7 @@ class _EntrenarViewState extends State<EntrenarView> {
             style: AppText.bodySm(color: AppColors.error, size: 12),
           ),
           TextButton(
-            onPressed: () {
-              final repository = widget.workoutRepository;
-              final ownerId = widget.ownerId;
-              if (repository == null || ownerId == null) return;
-              setState(() {
-                _savedPlans = repository.getPlans(ownerId);
-              });
-            },
+            onPressed: _viewModel.reloadPlans,
             child: const Text('Reintentar'),
           ),
         ],
@@ -730,8 +573,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                     ),
                   ),
                   GestureDetector(
-                    onTap: () =>
-                        setState(() => _isSessionRunning = !_isSessionRunning),
+                    onTap: _viewModel.toggleSessionRunning,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -1051,13 +893,7 @@ class _EntrenarViewState extends State<EntrenarView> {
 
   Widget _setRow(ExerciseSet set) {
     return InkWell(
-      onTap: set.completed
-          ? null
-          : () => setState(() {
-              _activeSetId = set.id;
-              _activeWeight = set.weight;
-              _activeReps = set.reps;
-            }),
+      onTap: set.completed ? null : () => _viewModel.selectSet(set),
       borderRadius: BorderRadius.circular(12),
       child: Opacity(
         opacity: set.completed ? 1 : 0.7,
@@ -1381,12 +1217,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                     weight: FontWeight.w700,
                   ),
                 ),
-                onTap: () => setState(() {
-                  _restSeconds += 30;
-                  _totalRestSeconds = _totalRestSeconds > _restSeconds
-                      ? _totalRestSeconds
-                      : _restSeconds;
-                }),
+                onTap: _viewModel.addRestTime,
               ),
               const SizedBox(width: 6),
               _restAction(
@@ -1395,7 +1226,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                   size: 18,
                   color: AppColors.onSurface,
                 ),
-                onTap: () => setState(() => _isRestPaused = !_isRestPaused),
+                onTap: _viewModel.toggleRestPaused,
               ),
               const SizedBox(width: 6),
               _restAction(
@@ -1406,7 +1237,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                     size: 12,
                   ),
                 ),
-                onTap: () => setState(() => _showRestWidget = false),
+                onTap: _viewModel.dismissRest,
               ),
             ],
           ),
@@ -1740,76 +1571,13 @@ class _EntrenarViewState extends State<EntrenarView> {
   }
 
   Future<void> _saveAndFinishWorkout() async {
-    final repository = widget.workoutRepository;
-    final ownerId = widget.ownerId;
-    if (repository != null && ownerId != null) {
-      final session = SavedWorkoutSession(
-        id: '${ownerId}_${DateTime.now().microsecondsSinceEpoch}',
-        ownerId: ownerId,
-        title: '$_selectedGoal · ${_routine.length} ejercicios',
-        durationSeconds: _sessionSeconds,
-        totalSets: _completedSetCount,
-        volumeKg: _completedVolumeKg,
-        completedAt: DateTime.now().toUtc(),
-        sets: [
-          for (final exercise in _routine)
-            for (final set in exercise.sets.where((set) => set.completed))
-              SavedWorkoutSet(
-                exerciseName: exercise.name,
-                setNumber: set.id,
-                weightKg: set.weight,
-                reps: set.reps,
-              ),
-        ],
+    final saved = await _viewModel.saveAndFinishWorkout();
+    if (!saved && mounted) {
+      showGymToast(
+        context,
+        _saveErrorMessage ?? 'No se pudo guardar la sesión.',
       );
-      try {
-        final result = await repository.saveSession(session);
-        if (!mounted) return;
-        _completionMessage = switch (result.syncStatus) {
-          CloudSyncStatus.synced => 'Sesión sincronizada con tu cuenta.',
-          CloudSyncStatus.notConfigured =>
-            'Sesión guardada en el dispositivo; Firebase no está configurado.',
-          CloudSyncStatus.localOnly =>
-            'Sesión guardada solo en este dispositivo.',
-          CloudSyncStatus.pending =>
-            'Sesión guardada en el dispositivo; sincronización pendiente'
-                '${result.syncError == null ? '.' : ': ${result.syncError}'}',
-        };
-        final notifier = widget.completionNotifier;
-        if (notifier != null) {
-          try {
-            await notifier.notifyWorkoutCompleted(session);
-          } on StateError catch (error) {
-            _completionMessage =
-                '$_completionMessage No se mostró la notificación: '
-                '${error.message}';
-          } on UnsupportedError {
-            _completionMessage =
-                '$_completionMessage Las notificaciones no están disponibles '
-                'en esta plataforma.';
-          } on PlatformException catch (error) {
-            _completionMessage =
-                '$_completionMessage No se pudo mostrar la notificación: '
-                '${error.message ?? error.code}.';
-          } on MissingPluginException {
-            _completionMessage =
-                '$_completionMessage No se pudo iniciar el servicio de '
-                'notificaciones.';
-          }
-        }
-      } on DatabaseException {
-        if (!mounted) return;
-        showGymToast(
-          context,
-          'No se pudo guardar la sesión en este dispositivo.',
-        );
-        return;
-      }
-    } else {
-      _completionMessage =
-          'Sesión de demostración; inicia sesión para guardar tus datos.';
     }
-    if (mounted) setState(() => _workoutFinished = true);
   }
 
   Widget _dialogButton({
@@ -1952,7 +1720,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                     PrimaryButton(
                       label: 'Ver Mi Progreso',
                       onPressed: () {
-                        setState(() => _workoutFinished = false);
+                        _viewModel.dismissCompletion();
                         widget.onTabSelected(TabType.progreso);
                       },
                     ),
@@ -1962,7 +1730,7 @@ class _EntrenarViewState extends State<EntrenarView> {
                       height: 46,
                       child: OutlinedButton(
                         onPressed: () {
-                          setState(() => _workoutFinished = false);
+                          _viewModel.dismissCompletion();
                           widget.onTabSelected(TabType.inicio);
                         },
                         style: OutlinedButton.styleFrom(

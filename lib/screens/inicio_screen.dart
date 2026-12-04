@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:sqflite/sqflite.dart';
 
 import '../data/mock_data.dart';
 import '../data/repositories/local_notification_service.dart';
@@ -11,6 +10,7 @@ import '../models/saved_workout.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../widgets/common.dart';
+import '../viewmodels/home_view_model.dart';
 
 /// Equivale a `InicioView.tsx`.
 class InicioView extends StatefulWidget {
@@ -40,79 +40,44 @@ class InicioView extends StatefulWidget {
 }
 
 class _InicioViewState extends State<InicioView> {
-  List<SavedWorkoutSession> _sessions = const [];
-  String _displayName = '';
-  String _trainingLevel = 'Intermedio';
-  String _goal = 'Sin objetivo definido';
-  String? _loadError;
-  bool _sendingTestNotification = false;
-  bool _hasLikedMyth = false;
+  late final HomeViewModel _viewModel;
 
-  void _toggleMythLike() => setState(() => _hasLikedMyth = !_hasLikedMyth);
+  List<SavedWorkoutSession> get _sessions => _viewModel.sessions;
+  String get _displayName => _viewModel.displayName;
+  String get _trainingLevel => _viewModel.trainingLevel;
+  String get _goal => _viewModel.goal;
+  String? get _loadError => _viewModel.loadError;
+  bool get _sendingTestNotification => _viewModel.sendingTestNotification;
+  bool get _hasLikedMyth => _viewModel.hasLikedMyth;
 
   @override
   void initState() {
     super.initState();
-    widget.workoutRepository.cloudDataVersion.addListener(_loadDashboard);
-    _loadDashboard();
+    _viewModel = HomeViewModel(
+      ownerId: widget.ownerId,
+      workoutRepository: widget.workoutRepository,
+      notificationService: widget.notificationService,
+    );
   }
 
   @override
   void dispose() {
-    widget.workoutRepository.cloudDataVersion.removeListener(_loadDashboard);
+    _viewModel.dispose();
     super.dispose();
   }
 
-  Future<void> _loadDashboard() async {
-    try {
-      final sessions = await widget.workoutRepository.getSessions(
-        widget.ownerId,
-      );
-      final profileValues = await Future.wait([
-        widget.workoutRepository.getPreference(widget.ownerId, 'profile_name'),
-        widget.workoutRepository.getPreference(
-          widget.ownerId,
-          'training_level',
-        ),
-        widget.workoutRepository.getPreference(widget.ownerId, 'fitness_goal'),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _sessions = sessions;
-        _displayName = profileValues[0] ?? '';
-        _trainingLevel = profileValues[1] ?? _trainingLevel;
-        _goal = profileValues[2] ?? _goal;
-      });
-    } on DatabaseException {
-      if (mounted) {
-        setState(() => _loadError = 'No se pudieron cargar tus datos locales.');
-      }
-    }
-  }
-
   Future<void> _sendTestNotification() async {
-    setState(() => _sendingTestNotification = true);
-    try {
-      await widget.notificationService.showTestNotification();
-      if (mounted) showGymToast(context, 'Notificación de prueba enviada.');
-    } on StateError catch (error) {
-      if (mounted) showGymToast(context, error.message);
-    } on UnsupportedError catch (error) {
-      if (mounted) showGymToast(context, error.message ?? error.toString());
-    } on PlatformException catch (error) {
-      if (mounted) {
-        showGymToast(
-          context,
-          'No se pudo enviar la notificación: ${error.message ?? error.code}',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _sendingTestNotification = false);
-    }
+    final message = await _viewModel.sendTestNotification();
+    if (mounted) showGymToast(context, message);
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _viewModel,
+    builder: (context, _) => _buildDashboard(context),
+  );
+
+  Widget _buildDashboard(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: ContentShell(
@@ -756,7 +721,7 @@ class _InicioViewState extends State<InicioView> {
                   ),
                 ),
                 InkWell(
-                  onTap: _toggleMythLike,
+                  onTap: _viewModel.toggleMythLike,
                   borderRadius: BorderRadius.circular(999),
                   child: Container(
                     padding: const EdgeInsets.symmetric(

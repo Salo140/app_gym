@@ -164,6 +164,7 @@ release; el APK debug sí se puede usar para pruebas locales.
 ## Arquitectura
 
 - `lib/screens/` y `lib/widgets/`: presentación y componentes.
+- `lib/viewmodels/`: estado y coordinación de las pantallas con lógica.
 - `lib/domain/`: casos de uso y contratos de notificaciones de dominio.
 - `lib/models/`: entidades y modelos de datos.
 - `lib/data/local/`: esquema y acceso SQLite.

@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:sqflite/sqflite.dart';
 
 import '../data/mock_data.dart';
 import '../models/models.dart';
@@ -11,6 +10,8 @@ import '../data/repositories/workout_repository.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../widgets/common.dart';
+import '../viewmodels/food_search_view_model.dart';
+import '../viewmodels/nutrition_plate_view_model.dart';
 
 enum _SubTab { plato, aprende, mitos }
 
@@ -33,110 +34,44 @@ class NutriGuiaView extends StatefulWidget {
 
 class _NutriGuiaViewState extends State<NutriGuiaView> {
   _SubTab _tab = _SubTab.plato;
-
-  FoodItem _protein = kFoodOptions.firstWhere((f) => f.id == 'p1');
-  FoodItem _carb = kFoodOptions.firstWhere((f) => f.id == 'c1');
-  FoodItem _veggie = kFoodOptions.firstWhere((f) => f.id == 'v1');
-  FoodItem _fat = kFoodOptions.firstWhere((f) => f.id == 'f1');
-
   int? _openAccordion;
-  String? _plateStorageError;
+  late final NutritionPlateViewModel _viewModel;
+
+  FoodItem get _protein => _viewModel.protein;
+  FoodItem get _carb => _viewModel.carb;
+  FoodItem get _veggie => _viewModel.veggie;
+  FoodItem get _fat => _viewModel.fat;
+  String? get _plateStorageError => _viewModel.storageError;
+  int get _totalProtein => _viewModel.totalProtein;
+  int get _totalCarbs => _viewModel.totalCarbs;
+  int get _totalFat => _viewModel.totalFat;
+  int get _totalCalories => _viewModel.totalCalories;
 
   @override
   void initState() {
     super.initState();
-    _loadPlate();
+    _viewModel = NutritionPlateViewModel(
+      ownerId: widget.ownerId,
+      workoutRepository: widget.workoutRepository,
+    )..loadPlate();
   }
 
-  Future<void> _loadPlate() async {
-    final repository = widget.workoutRepository;
-    final ownerId = widget.ownerId;
-    if (repository == null || ownerId == null) return;
-    try {
-      final values = await Future.wait([
-        repository.getPreference(ownerId, 'plate_protein'),
-        repository.getPreference(ownerId, 'plate_carb'),
-        repository.getPreference(ownerId, 'plate_veggie'),
-        repository.getPreference(ownerId, 'plate_fat'),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _protein = _foodById(values[0], _protein);
-        _carb = _foodById(values[1], _carb);
-        _veggie = _foodById(values[2], _veggie);
-        _fat = _foodById(values[3], _fat);
-      });
-    } on DatabaseException {
-      if (mounted) {
-        setState(
-          () => _plateStorageError = 'No se pudo cargar el plato guardado.',
-        );
-      }
-    }
+  @override
+  void dispose() {
+    _viewModel.dispose();
+    super.dispose();
   }
-
-  FoodItem _foodById(String? id, FoodItem fallback) {
-    if (id == null) return fallback;
-    return kFoodOptions.firstWhere(
-      (food) => food.id == id,
-      orElse: () => fallback,
-    );
-  }
-
-  void _selectFood(FoodCategory category, FoodItem food) {
-    setState(() {
-      switch (category) {
-        case FoodCategory.protein:
-          _protein = food;
-        case FoodCategory.carb:
-          _carb = food;
-        case FoodCategory.veggie:
-          _veggie = food;
-        case FoodCategory.fat:
-          _fat = food;
-      }
-    });
-    final ownerId = widget.ownerId;
-    final repository = widget.workoutRepository;
-    if (ownerId == null || repository == null) return;
-    final key = switch (category) {
-      FoodCategory.protein => 'plate_protein',
-      FoodCategory.carb => 'plate_carb',
-      FoodCategory.veggie => 'plate_veggie',
-      FoodCategory.fat => 'plate_fat',
-    };
-    repository
-        .setPreference(ownerId, key, food.id)
-        .then(
-          (_) {
-            if (mounted) setState(() => _plateStorageError = null);
-          },
-          onError: (Object error) {
-            if (error is DatabaseException && mounted) {
-              setState(
-                () => _plateStorageError =
-                    'No se pudo guardar el alimento elegido.',
-              );
-            } else {
-              Error.throwWithStackTrace(error, StackTrace.current);
-            }
-          },
-        );
-  }
-
-  int get _totalProtein =>
-      _protein.protein + _carb.protein + _veggie.protein + _fat.protein;
-  int get _totalCarbs =>
-      _protein.carbs + _carb.carbs + _veggie.carbs + _fat.carbs;
-  int get _totalFat => _protein.fat + _carb.fat + _veggie.fat + _fat.fat;
-  int get _totalCalories =>
-      _protein.calories + _carb.calories + _veggie.calories + _fat.calories;
 
   List<FoodItem> _optionsFor(FoodCategory category) =>
       kFoodOptions.where((f) => f.category == category).toList();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _viewModel,
+    builder: (context, _) => _buildGuide(context),
+  );
+
+  Widget _buildGuide(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: ContentShell(
@@ -378,7 +313,7 @@ class _NutriGuiaViewState extends State<NutriGuiaView> {
         selected: _protein,
         selectedBg: AppColors.primary,
         selectedFg: AppColors.onPrimary,
-        onSelected: (f) => _selectFood(FoodCategory.protein, f),
+        onSelected: (f) => _viewModel.selectFood(FoodCategory.protein, f),
       ),
       const SizedBox(height: 12),
       _foodGroup(
@@ -390,7 +325,7 @@ class _NutriGuiaViewState extends State<NutriGuiaView> {
         selected: _carb,
         selectedBg: AppColors.secondary,
         selectedFg: AppColors.onSecondaryContainer,
-        onSelected: (f) => _selectFood(FoodCategory.carb, f),
+        onSelected: (f) => _viewModel.selectFood(FoodCategory.carb, f),
       ),
       const SizedBox(height: 12),
       _foodGroup(
@@ -402,7 +337,7 @@ class _NutriGuiaViewState extends State<NutriGuiaView> {
         selected: _veggie,
         selectedBg: AppColors.tertiary,
         selectedFg: AppColors.onTertiary,
-        onSelected: (f) => _selectFood(FoodCategory.veggie, f),
+        onSelected: (f) => _viewModel.selectFood(FoodCategory.veggie, f),
       ),
       const SizedBox(height: 12),
       _foodGroup(
@@ -414,7 +349,7 @@ class _NutriGuiaViewState extends State<NutriGuiaView> {
         selected: _fat,
         selectedBg: AppColors.secondaryFixed,
         selectedFg: AppColors.onSecondaryFixed,
-        onSelected: (f) => _selectFood(FoodCategory.fat, f),
+        onSelected: (f) => _viewModel.selectFood(FoodCategory.fat, f),
       ),
     ];
   }
@@ -1141,44 +1076,30 @@ class FoodSearchPanel extends StatefulWidget {
 
 class _FoodSearchPanelState extends State<FoodSearchPanel> {
   final _queryController = TextEditingController();
-  FoodSearchResult? _result;
-  String? _errorMessage;
-  bool _isLoading = false;
+  late final FoodSearchViewModel _viewModel;
+
+  @override
+  void initState() {
+    super.initState();
+    _viewModel = FoodSearchViewModel(widget.repository);
+  }
 
   @override
   void dispose() {
     _queryController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
-  Future<void> _search() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final result = await widget.repository.searchFoods(_queryController.text);
-      if (!mounted) return;
-      setState(() => _result = result);
-    } on NutritionApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _result = null;
-        _errorMessage = error.message;
-      });
-    } on DatabaseException {
-      if (!mounted) return;
-      setState(() {
-        _result = null;
-        _errorMessage = 'No se pudo leer o guardar la caché local.';
-      });
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
+  Future<void> _search() => _viewModel.search(_queryController.text);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _viewModel,
+    builder: (context, _) => _buildSearchPanel(context),
+  );
+
+  Widget _buildSearchPanel(BuildContext context) {
     return SurfaceCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1208,8 +1129,8 @@ class _FoodSearchPanelState extends State<FoodSearchPanel> {
               const SizedBox(width: 8),
               IconButton.filled(
                 tooltip: 'Buscar alimentos',
-                onPressed: _isLoading ? null : _search,
-                icon: _isLoading
+                onPressed: _viewModel.isLoading ? null : _search,
+                icon: _viewModel.isLoading
                     ? const SizedBox(
                         width: 18,
                         height: 18,
@@ -1219,14 +1140,14 @@ class _FoodSearchPanelState extends State<FoodSearchPanel> {
               ),
             ],
           ),
-          if (_errorMessage case final message?) ...[
+          if (_viewModel.errorMessage case final message?) ...[
             const SizedBox(height: 8),
             Text(
               message,
               style: AppText.bodySm(color: AppColors.error, size: 12),
             ),
           ],
-          if (_result case final result?) ...[
+          if (_viewModel.result case final result?) ...[
             const SizedBox(height: 8),
             Text(
               result.isCached

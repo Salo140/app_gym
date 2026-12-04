@@ -1,14 +1,7 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
-import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
-import 'package:sqflite/sqflite.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../data/mock_data.dart';
 import '../data/repositories/local_notification_service.dart';
@@ -17,6 +10,7 @@ import '../data/repositories/workout_repository.dart';
 import '../models/saved_workout.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
+import '../viewmodels/profile_view_model.dart';
 import '../widgets/common.dart';
 
 /// Equivale a `PerfilView.tsx`.
@@ -45,336 +39,44 @@ class PerfilView extends StatefulWidget {
 }
 
 class _PerfilViewState extends State<PerfilView> {
-  int _defaultRestTime = 90;
-  bool _soundAlerts = true;
-  bool _vibrationAlerts = true;
-  String _weightUnit = 'kg';
-  String _displayName = '';
-  String _trainingLevel = 'Intermedio';
-  String _goal = 'Hipertrofia';
-  String? _profileImagePath;
-  String? _profileImageUrl;
-  String? _profileImageStoragePath;
-  late Future<List<SavedWorkoutPlan>> _savedPlans;
-  bool _sendingTestNotification = false;
-  bool _savingProfileImage = false;
+  late final ProfileViewModel _viewModel;
 
   @override
   void initState() {
     super.initState();
-    _savedPlans = widget.workoutRepository.getPlans(widget.ownerId);
-    widget.workoutRepository.cloudDataVersion.addListener(_reloadCloudData);
-    _loadPreferences();
+    _viewModel = ProfileViewModel(
+      ownerId: widget.ownerId,
+      workoutRepository: widget.workoutRepository,
+      profileImageRepository: widget.profileImageRepository,
+      notificationService: widget.notificationService,
+    )..addListener(_onViewModelChanged);
+    _viewModel.initialize();
   }
 
   @override
   void dispose() {
-    widget.workoutRepository.cloudDataVersion.removeListener(_reloadCloudData);
+    _viewModel
+      ..removeListener(_onViewModelChanged)
+      ..dispose();
     super.dispose();
   }
 
-  void _reloadCloudData() {
-    _loadPreferences();
-    setState(
-      () => _savedPlans = widget.workoutRepository.getPlans(widget.ownerId),
-    );
-  }
-
-  Future<void> _loadPreferences() async {
-    try {
-      final values = await Future.wait([
-        widget.workoutRepository.getPreference(widget.ownerId, 'rest_seconds'),
-        widget.workoutRepository.getPreference(widget.ownerId, 'sound_alerts'),
-        widget.workoutRepository.getPreference(
-          widget.ownerId,
-          'vibration_alerts',
-        ),
-        widget.workoutRepository.getPreference(widget.ownerId, 'weight_unit'),
-        widget.workoutRepository.getPreference(widget.ownerId, 'profile_name'),
-        widget.workoutRepository.getPreference(
-          widget.ownerId,
-          'training_level',
-        ),
-        widget.workoutRepository.getPreference(widget.ownerId, 'fitness_goal'),
-        widget.workoutRepository.getPreference(
-          widget.ownerId,
-          'profile_image_path',
-        ),
-        widget.workoutRepository.getPreference(
-          widget.ownerId,
-          'profile_image_url',
-        ),
-        widget.workoutRepository.getPreference(
-          widget.ownerId,
-          'profile_avatar_storage_path',
-        ),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _defaultRestTime = int.tryParse(values[0] ?? '') ?? _defaultRestTime;
-        if (values[1] != null) _soundAlerts = values[1] == 'true';
-        if (values[2] != null) _vibrationAlerts = values[2] == 'true';
-        _weightUnit = values[3] ?? _weightUnit;
-        _displayName = values[4] ?? _displayName;
-        _trainingLevel = values[5] ?? _trainingLevel;
-        _goal = values[6] ?? _goal;
-        _profileImagePath = values[7];
-        _profileImageUrl = values[8];
-        _profileImageStoragePath = values[9];
-      });
-      if (_profileImagePath == null) await _loadCloudProfileImage();
-    } on DatabaseException {
-      if (mounted) {
-        showGymToast(
-          context,
-          'No se pudieron cargar las preferencias guardadas.',
-        );
-      }
-    }
-  }
-
-  Future<void> _loadCloudProfileImage() async {
-    try {
-      final url = await widget.profileImageRepository.getProfileImageUrl(
-        widget.ownerId,
-        storagePath: _profileImageStoragePath,
-      );
-      if (url == null || !mounted) return;
-      setState(() => _profileImageUrl = url);
-      if (_profileImageStoragePath == null) {
-        final storagePath = widget.profileImageRepository.storagePathForOwner(
-          widget.ownerId,
-        );
-        await widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'profile_avatar_storage_path',
-          storagePath,
-        );
-        if (mounted) setState(() => _profileImageStoragePath = storagePath);
-      }
-      await widget.workoutRepository.setPreference(
-        widget.ownerId,
-        'profile_image_url',
-        url,
-      );
-    } on FormatException catch (error) {
-      if (mounted) showGymToast(context, error.message);
-    } on FirebaseException catch (error) {
-      if (mounted) {
-        showGymToast(
-          context,
-          'No se pudo cargar la foto de la nube: ${error.message ?? error.code}',
-        );
-      }
-    } on DatabaseException {
-      if (mounted) {
-        showGymToast(context, 'No se pudo guardar la referencia de la foto.');
-      }
-    }
-  }
-
-  Future<void> _selectProfileImage() async {
-    if (_savingProfileImage) return;
-    setState(() => _savingProfileImage = true);
-    try {
-      final image = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1200,
-        maxHeight: 1200,
-        imageQuality: 85,
-      );
-      if (image == null) return;
-
-      final supportDirectory = await getApplicationSupportDirectory();
-      final imageDirectory = Directory(
-        path.join(supportDirectory.path, 'profile-images'),
-      );
-      await imageDirectory.create(recursive: true);
-      final ownerKey = base64Url
-          .encode(utf8.encode(widget.ownerId))
-          .replaceAll('=', '');
-      final localPath = path.join(imageDirectory.path, '$ownerKey.jpg');
-      await image.saveTo(localPath);
-      if (!mounted) return;
-      setState(() {
-        _profileImagePath = localPath;
-        _profileImageUrl = null;
-      });
-
-      await widget.workoutRepository.setPreference(
-        widget.ownerId,
-        'profile_image_path',
-        localPath,
-      );
-      await widget.workoutRepository.setPreference(
-        widget.ownerId,
-        'profile_image_url',
-        '',
-      );
-      if (!mounted) return;
-      if (!widget.profileImageRepository.cloudConfigured) {
-        showGymToast(
-          context,
-          'Foto guardada en el dispositivo. Configura Storage para subirla a la nube.',
-        );
-        return;
-      }
-
-      final url = await widget.profileImageRepository.uploadProfileImage(
-        ownerId: widget.ownerId,
-        localPath: localPath,
-      );
-      if (url == null) return;
-      final storagePath = widget.profileImageRepository.storagePathForOwner(
-        widget.ownerId,
-      );
-      final pathSave = await widget.workoutRepository.setPreference(
-        widget.ownerId,
-        'profile_avatar_storage_path',
-        storagePath,
-      );
-      await widget.workoutRepository.setPreference(
-        widget.ownerId,
-        'profile_image_url',
-        url,
-      );
-      if (!mounted) return;
-      setState(() {
-        _profileImageUrl = url;
-        _profileImageStoragePath = storagePath;
-      });
-      showGymToast(
-        context,
-        pathSave.syncStatus == CloudSyncStatus.pending
-            ? 'Foto subida; la referencia quedó pendiente de sincronización.'
-            : 'Foto guardada y sincronizada con Firebase.',
-      );
-    } on PlatformException catch (error) {
-      if (mounted) {
-        showGymToast(
-          context,
-          'No se pudo seleccionar la imagen: ${error.message ?? error.code}',
-        );
-      }
-    } on FileSystemException catch (error) {
-      if (mounted) {
-        showGymToast(context, 'No se pudo guardar la imagen: ${error.message}');
-      }
-    } on DatabaseException {
-      if (mounted) {
-        showGymToast(context, 'No se pudo guardar la foto en el perfil local.');
-      }
-    } on FirebaseException catch (error) {
-      if (mounted) {
-        showGymToast(
-          context,
-          'La foto quedó guardada localmente, pero no se pudo subir: '
-          '${error.message ?? error.code}',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _savingProfileImage = false);
-    }
-  }
-
-  Future<void> _sendTestNotification() async {
-    setState(() => _sendingTestNotification = true);
-    try {
-      await widget.notificationService.showTestNotification();
-      if (mounted) showGymToast(context, 'Notificación de prueba enviada.');
-    } on StateError catch (error) {
-      if (mounted) showGymToast(context, error.message);
-    } on UnsupportedError catch (error) {
-      if (mounted) showGymToast(context, error.message ?? error.toString());
-    } on PlatformException catch (error) {
-      if (mounted) {
-        showGymToast(
-          context,
-          'No se pudo enviar la notificación: ${error.message ?? error.code}',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _sendingTestNotification = false);
-    }
-  }
-
-  Future<void> _savePreference(String key, String value) async {
-    try {
-      await widget.workoutRepository.setPreference(widget.ownerId, key, value);
-    } on DatabaseException {
-      if (mounted) {
-        showGymToast(
-          context,
-          'No se pudo guardar la preferencia en este dispositivo.',
-        );
-      }
-    }
-  }
-
-  Future<void> _savePreferences() async {
-    try {
-      final results = await Future.wait([
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'rest_seconds',
-          '$_defaultRestTime',
-        ),
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'sound_alerts',
-          '$_soundAlerts',
-        ),
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'vibration_alerts',
-          '$_vibrationAlerts',
-        ),
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'weight_unit',
-          _weightUnit,
-        ),
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'profile_name',
-          _displayName,
-        ),
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'training_level',
-          _trainingLevel,
-        ),
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'fitness_goal',
-          _goal,
-        ),
-      ]);
-      if (mounted) {
-        final hasPendingSync = results.any(
-          (result) => result.syncStatus == CloudSyncStatus.pending,
-        );
-        final message = widget.workoutRepository.cloudDataSource == null
-            ? 'Preferencias guardadas en este dispositivo.'
-            : hasPendingSync
-            ? 'Preferencias guardadas localmente; sincronización pendiente.'
-            : 'Preferencias guardadas y sincronizadas con Firebase.';
-        showGymToast(context, message);
-      }
-    } on DatabaseException {
-      if (mounted) {
-        showGymToast(context, 'No se pudieron guardar las preferencias.');
-      }
-    }
+  void _onViewModelChanged() {
+    if (!mounted) return;
+    setState(() {});
+    final message = _viewModel.takeMessage();
+    if (message != null) showGymToast(context, message);
   }
 
   Future<void> _editProfile() async {
     final controller = TextEditingController(
-      text: _displayName.isEmpty ? widget.email.split('@').first : _displayName,
+      text: _viewModel.displayName.isEmpty
+          ? widget.email.split('@').first
+          : _viewModel.displayName,
     );
     final formKey = GlobalKey<FormState>();
-    var level = _trainingLevel;
-    var goal = _goal;
+    var level = _viewModel.trainingLevel;
+    var goal = _viewModel.goal;
     final result = await showDialog<(String, String, String)>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -457,35 +159,11 @@ class _PerfilViewState extends State<PerfilView> {
     );
     controller.dispose();
     if (result == null) return;
-    try {
-      await Future.wait([
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'profile_name',
-          result.$1,
-        ),
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'training_level',
-          result.$2,
-        ),
-        widget.workoutRepository.setPreference(
-          widget.ownerId,
-          'fitness_goal',
-          result.$3,
-        ),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _displayName = result.$1;
-        _trainingLevel = result.$2;
-        _goal = result.$3;
-      });
-    } on DatabaseException {
-      if (mounted) {
-        showGymToast(context, 'No se pudo guardar el perfil localmente.');
-      }
-    }
+    await _viewModel.saveProfile(
+      displayName: result.$1,
+      trainingLevel: result.$2,
+      goal: result.$3,
+    );
   }
 
   @override
@@ -548,7 +226,9 @@ class _PerfilViewState extends State<PerfilView> {
                   button: true,
                   label: 'Cambiar foto de perfil',
                   child: GestureDetector(
-                    onTap: _savingProfileImage ? null : _selectProfileImage,
+                    onTap: _viewModel.savingProfileImage
+                        ? null
+                        : _viewModel.selectProfileImage,
                     child: Container(
                       width: 24,
                       height: 24,
@@ -575,8 +255,8 @@ class _PerfilViewState extends State<PerfilView> {
           ),
           const SizedBox(height: 12),
           Text(
-            _displayName.isNotEmpty
-                ? _displayName
+            _viewModel.displayName.isNotEmpty
+                ? _viewModel.displayName
                 : widget.email.isEmpty
                 ? 'Atleta GymMate'
                 : widget.email,
@@ -584,7 +264,10 @@ class _PerfilViewState extends State<PerfilView> {
             style: AppText.headlineMd(size: 20),
           ),
           const SizedBox(height: 2),
-          Text('Atleta $_trainingLevel • $_goal', style: AppText.bodySm()),
+          Text(
+            'Atleta ${_viewModel.trainingLevel} • ${_viewModel.goal}',
+            style: AppText.bodySm(),
+          ),
           TextButton.icon(
             onPressed: _editProfile,
             icon: const Icon(Symbols.edit, size: 16),
@@ -641,7 +324,7 @@ class _PerfilViewState extends State<PerfilView> {
   }
 
   Widget _profileAvatarImage() {
-    final localPath = _profileImagePath;
+    final localPath = _viewModel.profileImagePath;
     if (localPath != null && localPath.isNotEmpty) {
       return Image.file(
         File(localPath),
@@ -653,7 +336,7 @@ class _PerfilViewState extends State<PerfilView> {
   }
 
   Widget _profileNetworkImage() {
-    final url = _profileImageUrl;
+    final url = _viewModel.profileImageUrl;
     if (url == null || url.isEmpty) {
       return const RemoteImage(url: Assets.userAvatar);
     }
@@ -690,7 +373,7 @@ class _PerfilViewState extends State<PerfilView> {
 
   Widget _routineCard() {
     return FutureBuilder<List<SavedWorkoutPlan>>(
-      future: _savedPlans,
+      future: _viewModel.savedPlans,
       builder: (context, snapshot) {
         final plans = snapshot.data ?? const <SavedWorkoutPlan>[];
         return SurfaceCard(
@@ -818,16 +501,15 @@ class _PerfilViewState extends State<PerfilView> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _roundButton('-', () {
-                  final next = _defaultRestTime > 30
-                      ? _defaultRestTime - 15
-                      : _defaultRestTime;
-                  setState(() => _defaultRestTime = next);
-                  _savePreference('rest_seconds', '$next');
+                  final next = _viewModel.defaultRestTime > 30
+                      ? _viewModel.defaultRestTime - 15
+                      : _viewModel.defaultRestTime;
+                  _viewModel.setRestTime(next);
                 }),
                 SizedBox(
                   width: 48,
                   child: Text(
-                    '${_defaultRestTime}s',
+                    '${_viewModel.defaultRestTime}s',
                     textAlign: TextAlign.center,
                     style: AppText.metric(
                       color: AppColors.secondaryLight,
@@ -836,9 +518,8 @@ class _PerfilViewState extends State<PerfilView> {
                   ),
                 ),
                 _roundButton('+', () {
-                  final next = _defaultRestTime + 15;
-                  setState(() => _defaultRestTime = next);
-                  _savePreference('rest_seconds', '$next');
+                  final next = _viewModel.defaultRestTime + 15;
+                  _viewModel.setRestTime(next);
                 }),
               ],
             ),
@@ -850,11 +531,8 @@ class _PerfilViewState extends State<PerfilView> {
             title: 'Alerta sonora de descanso',
             subtitle: 'Sonido sutil al finalizar la cuenta atrás',
             trailing: _switch(
-              value: _soundAlerts,
-              onChanged: (v) {
-                setState(() => _soundAlerts = v);
-                _savePreference('sound_alerts', '$v');
-              },
+              value: _viewModel.soundAlerts,
+              onChanged: _viewModel.setSoundAlerts,
             ),
           ),
           const SizedBox(height: 12),
@@ -864,11 +542,8 @@ class _PerfilViewState extends State<PerfilView> {
             title: 'Respuesta háptica / Vibración',
             subtitle: 'Pulsos al confirmar registro de series',
             trailing: _switch(
-              value: _vibrationAlerts,
-              onChanged: (v) {
-                setState(() => _vibrationAlerts = v);
-                _savePreference('vibration_alerts', '$v');
-              },
+              value: _viewModel.vibrationAlerts,
+              onChanged: _viewModel.setVibrationAlerts,
             ),
           ),
           const SizedBox(height: 12),
@@ -894,16 +569,16 @@ class _PerfilViewState extends State<PerfilView> {
             label: 'Guardar Preferencias',
             height: 46,
             radius: 12,
-            onPressed: _savePreferences,
+            onPressed: _viewModel.savePreferences,
           ),
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
-              onPressed: _sendingTestNotification
+              onPressed: _viewModel.sendingTestNotification
                   ? null
-                  : _sendTestNotification,
-              icon: _sendingTestNotification
+                  : _viewModel.sendTestNotification,
+              icon: _viewModel.sendingTestNotification
                   ? const SizedBox(
                       width: 18,
                       height: 18,
@@ -1003,12 +678,9 @@ class _PerfilViewState extends State<PerfilView> {
   }
 
   Widget _unitButton(String unit) {
-    final selected = _weightUnit == unit;
+    final selected = _viewModel.weightUnit == unit;
     return GestureDetector(
-      onTap: () {
-        setState(() => _weightUnit = unit);
-        _savePreference('weight_unit', unit);
-      },
+      onTap: () => _viewModel.setWeightUnit(unit),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),

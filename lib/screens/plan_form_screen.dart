@@ -3,10 +3,10 @@ import 'package:sqflite/sqflite.dart';
 
 import '../data/mock_data.dart';
 import '../data/repositories/workout_repository.dart';
-import '../models/workout_plan.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../widgets/common.dart';
+import '../viewmodels/plan_form_view_model.dart';
 import 'plan_summary_screen.dart';
 
 class PlanFormScreen extends StatefulWidget {
@@ -22,46 +22,37 @@ class PlanFormScreen extends StatefulWidget {
 class _PlanFormScreenState extends State<PlanFormScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
-  String? _goal;
-  int? _days;
-  Set<String> _selectedExerciseIds = {};
-  String? _exerciseSelectionError;
+  late final PlanFormViewModel _viewModel;
+
+  @override
+  void initState() {
+    super.initState();
+    _viewModel = PlanFormViewModel(
+      ownerId: widget.ownerId,
+      workoutRepository: widget.workoutRepository,
+    );
+  }
 
   @override
   void dispose() {
     _nameController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
-  bool _isSaving = false;
-
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-    if (_selectedExerciseIds.isEmpty) {
-      setState(() {
-        _exerciseSelectionError = 'Selecciona al menos un ejercicio.';
-      });
-      return;
-    }
-    if (_isSaving) return;
-    setState(() => _isSaving = true);
-    final routine = buildWorkoutRoutine(_goal!);
-    final plan = WorkoutPlan(
-      name: _nameController.text.trim(),
-      goal: _goal!,
-      days: _days!,
-      exerciseIds: routine
-          .where((exercise) => _selectedExerciseIds.contains(exercise.id))
-          .map((exercise) => exercise.id)
-          .toList(growable: false),
-    );
-    SaveWorkoutResult? saveResult;
+    if (!_formKey.currentState!.validate() || _viewModel.isSaving) return;
     try {
-      final repository = widget.workoutRepository;
-      final ownerId = widget.ownerId;
-      if (repository != null && ownerId != null) {
-        saveResult = await repository.savePlan(ownerId: ownerId, plan: plan);
-      }
+      final submission = await _viewModel.savePlan(_nameController.text);
+      if (submission == null || !mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PlanSummaryScreen(
+            plan: submission.plan,
+            saveResult: submission.saveResult,
+          ),
+        ),
+      );
     } on DatabaseException {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -70,43 +61,17 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
           ),
         );
       }
-      return;
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
     }
-    if (!mounted) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlanSummaryScreen(plan: plan, saveResult: saveResult),
-      ),
-    );
-  }
-
-  void _selectGoal(String? goal) {
-    if (goal == null) return;
-    setState(() {
-      _goal = goal;
-      _selectedExerciseIds = buildWorkoutRoutine(goal)
-          .map((exercise) => exercise.id)
-          .toSet();
-      _exerciseSelectionError = null;
-    });
-  }
-
-  void _toggleExercise(String exerciseId, bool? selected) {
-    setState(() {
-      if (selected == true) {
-        _selectedExerciseIds.add(exerciseId);
-      } else {
-        _selectedExerciseIds.remove(exerciseId);
-      }
-      _exerciseSelectionError = null;
-    });
   }
 
   @override
-  Widget build(BuildContext context) {
-    final exerciseSelectionError = _exerciseSelectionError;
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _viewModel,
+    builder: (context, _) => _buildForm(context),
+  );
+
+  Widget _buildForm(BuildContext context) {
+    final exerciseSelectionError = _viewModel.exerciseSelectionError;
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -134,7 +99,7 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
-                initialValue: _goal,
+                initialValue: _viewModel.goal,
                 decoration: const InputDecoration(labelText: 'Objetivo'),
                 items: workoutGoals
                     .map(
@@ -142,11 +107,11 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
                           DropdownMenuItem(value: goal, child: Text(goal)),
                     )
                     .toList(growable: false),
-                onChanged: _selectGoal,
+                onChanged: _viewModel.selectGoal,
                 validator: (value) =>
                     value == null ? 'Selecciona un objetivo' : null,
               ),
-              if (_goal != null) ...[
+              if (_viewModel.goal != null) ...[
                 const SizedBox(height: 14),
                 Text(
                   'Ejercicios incluidos',
@@ -160,14 +125,14 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
                   'La rutina se carga según el objetivo; puedes ajustar los ejercicios.',
                   style: AppText.bodySm(size: 11),
                 ),
-                for (final exercise in buildWorkoutRoutine(_goal!))
+                for (final exercise in buildWorkoutRoutine(_viewModel.goal!))
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
                     controlAffinity: ListTileControlAffinity.leading,
-                    value: _selectedExerciseIds.contains(exercise.id),
+                    value: _viewModel.selectedExerciseIds.contains(exercise.id),
                     onChanged: (selected) =>
-                        _toggleExercise(exercise.id, selected),
+                        _viewModel.toggleExercise(exercise.id, selected),
                     title: Text(exercise.name),
                     subtitle: Text(
                       '${exercise.targetMuscle} · ${exercise.sets.length} series',
@@ -184,7 +149,7 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
               ],
               const SizedBox(height: 14),
               DropdownButtonFormField<int>(
-                initialValue: _days,
+                initialValue: _viewModel.days,
                 decoration: const InputDecoration(labelText: 'Dias por semana'),
                 items: const [
                   DropdownMenuItem(value: 2, child: Text('2 dias')),
@@ -192,7 +157,7 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
                   DropdownMenuItem(value: 4, child: Text('4 dias')),
                   DropdownMenuItem(value: 5, child: Text('5 dias')),
                 ],
-                onChanged: (value) => setState(() => _days = value),
+                onChanged: _viewModel.selectDays,
                 validator: (value) =>
                     value == null ? 'Selecciona una frecuencia' : null,
               ),
@@ -201,7 +166,7 @@ class _PlanFormScreenState extends State<PlanFormScreen> {
                 label: 'Ver resumen',
                 icon: Icons.arrow_forward,
                 onPressed: () {
-                  if (!_isSaving) _submit();
+                  if (!_viewModel.isSaving) _submit();
                 },
               ),
             ],

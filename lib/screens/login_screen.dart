@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../data/repositories/auth_repository.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../widgets/common.dart';
+import '../viewmodels/login_view_model.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -27,80 +27,44 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  bool _isRegistering = false;
-  bool _obscurePassword = true;
-  bool _isSubmitting = false;
-  String? _errorMessage;
+  late final LoginViewModel _viewModel;
+
+  @override
+  void initState() {
+    super.initState();
+    _viewModel = LoginViewModel(widget.authRepository);
+  }
 
   @override
   void dispose() {
     _emailController.dispose();
     _passwordController.dispose();
+    _viewModel.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate() || _isSubmitting) return;
+    if (!_formKey.currentState!.validate() || _viewModel.isSubmitting) return;
     final authRepository = widget.authRepository;
     if (authRepository == null) {
       widget.onLogin(context);
       return;
     }
 
-    setState(() {
-      _isSubmitting = true;
-      _errorMessage = null;
-    });
-    try {
-      if (_isRegistering) {
-        await authRepository.createAccount(
-          _emailController.text,
-          _passwordController.text,
-        );
-      } else {
-        await authRepository.signIn(
-          _emailController.text,
-          _passwordController.text,
-        );
-      }
-      if (mounted) widget.onAuthenticated?.call(context);
-    } on FirebaseAuthException catch (error) {
-      if (!mounted) return;
-      setState(() => _errorMessage = _firebaseErrorMessage(error));
-    } on DemoAuthenticationException {
-      if (!mounted) return;
-      setState(
-        () => _errorMessage =
-            'El correo o la contraseña de demo no son correctos.',
-      );
-    } on DemoRegistrationUnavailableException {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = 'El registro requiere configurar Firebase. Usa la cuenta de demostración.';
-      });
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  String _firebaseErrorMessage(FirebaseAuthException error) {
-    return switch (error.code) {
-      'invalid-credential' ||
-      'user-not-found' ||
-      'wrong-password' => 'El correo o la contraseña no son correctos.',
-      'email-already-in-use' => 'Ya existe una cuenta con ese correo.',
-      'invalid-email' => 'El correo no tiene un formato válido.',
-      'weak-password' => 'Elige una contraseña más segura.',
-      'network-request-failed' =>
-        'No hay conexión. Vuelve a intentarlo cuando tengas internet.',
-      'too-many-requests' =>
-        'Se limitaron temporalmente los intentos. Espera un momento.',
-      _ => 'No se pudo completar el acceso (${error.code}).',
-    };
+    final authenticated = await _viewModel.submit(
+      _emailController.text,
+      _passwordController.text,
+    );
+    if (authenticated && mounted) widget.onAuthenticated?.call(context);
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _viewModel,
+    builder: (context, _) => _buildScreen(context),
+  );
+
+  Widget _buildScreen(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: ContentShell(
@@ -134,12 +98,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   Text('GymMate', style: AppText.headlineLg()),
                   const SizedBox(height: 6),
                   Text(
-                    _isRegistering
+                    _viewModel.isRegistering
                         ? 'Crea tu cuenta y empieza a avanzar.'
                         : 'Tu entrenamiento, a tu ritmo.',
                     style: AppText.bodyMd(),
                   ),
-                  if (widget.authRepository?.isDemo == true) ...[
+                  if (_viewModel.usesDemoAuthentication) ...[
                     const SizedBox(height: 14),
                     SurfaceCard(
                       padding: const EdgeInsets.all(12),
@@ -172,21 +136,19 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 14),
                   TextFormField(
                     controller: _passwordController,
-                    obscureText: _obscurePassword,
+                    obscureText: _viewModel.obscurePassword,
                     textInputAction: TextInputAction.done,
                     onFieldSubmitted: (_) => _submit(),
                     decoration: InputDecoration(
                       labelText: 'Contraseña',
                       prefixIcon: const Icon(Symbols.lock),
                       suffixIcon: IconButton(
-                        tooltip: _obscurePassword
+                        tooltip: _viewModel.obscurePassword
                             ? 'Mostrar contraseña'
                             : 'Ocultar contraseña',
-                        onPressed: () => setState(
-                          () => _obscurePassword = !_obscurePassword,
-                        ),
+                        onPressed: _viewModel.togglePasswordVisibility,
                         icon: Icon(
-                          _obscurePassword
+                          _viewModel.obscurePassword
                               ? Symbols.visibility
                               : Symbols.visibility_off,
                         ),
@@ -197,7 +159,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         : null,
                   ),
                   const SizedBox(height: 24),
-                  if (_errorMessage case final message?) ...[
+                  if (_viewModel.errorMessage case final message?) ...[
                     Text(
                       message,
                       textAlign: TextAlign.center,
@@ -206,17 +168,18 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 12),
                   ],
                   PrimaryButton(
-                    label: _isRegistering ? 'Crear cuenta' : 'Iniciar sesión',
+                    label: _viewModel.isRegistering
+                        ? 'Crear cuenta'
+                        : 'Iniciar sesión',
                     onPressed: () {
-                      if (!_isSubmitting) _submit();
+                      if (!_viewModel.isSubmitting) _submit();
                     },
                   ),
                   const SizedBox(height: 18),
                   TextButton(
-                    onPressed: () =>
-                        setState(() => _isRegistering = !_isRegistering),
+                    onPressed: _viewModel.toggleRegistrationMode,
                     child: Text(
-                      _isRegistering
+                      _viewModel.isRegistering
                           ? 'Ya tengo una cuenta · Iniciar sesión'
                           : '¿Primera vez en GymMate? · Crear cuenta',
                       textAlign: TextAlign.center,

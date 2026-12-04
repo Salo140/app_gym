@@ -263,11 +263,12 @@ El constraint del proyecto es `sdk: ^3.13.0`. La validación de esta revisión s
 | `material_symbols_icons` | 4.2960.0 | Iconos Material Symbols. |
 | `sqflite_common_ffi` | 2.4.7 (desarrollo) | SQLite en memoria para pruebas de repositorios. |
 
-Flutter provee Material y `Navigator`, por lo que no se requiere un paquete de navegación adicional. La app aplica separación por responsabilidades y Repository Pattern; las pantallas mantienen su estado local con `StatefulWidget` y llaman a repositorios tipados.
+Flutter provee Material y `Navigator`, por lo que no se requiere un paquete de navegación adicional. La app aplica MVVM y Repository Pattern: las vistas presentan el estado y delegan la coordinación de datos y acciones en `ChangeNotifier` ViewModels, que consumen repositorios tipados. El estado estrictamente visual (por ejemplo, pestañas, acordeones y formularios) puede permanecer en la vista.
 
 | Carpeta | Responsabilidad actual |
 |---|---|
-| `lib/screens/`, `lib/widgets/` | Presentación, formularios, navegación y estado de cada vista. |
+| `lib/screens/`, `lib/widgets/` | Presentación, validación visual de formularios, navegación y componentes. |
+| `lib/viewmodels/` | Estado y acciones de Inicio, Entrenar, NutriGuía, Progreso, Perfil, acceso y formulario de planes. |
 | `lib/domain/` | Casos de uso y contratos independientes de la interfaz y del plugin de notificaciones. |
 | `lib/models/` | Entidades y modelos serializables de planes y sesiones. |
 | `lib/data/local/` | Esquema SQLite y fuente local intercambiable del repositorio. |
@@ -276,7 +277,7 @@ Flutter provee Material y `Navigator`, por lo que no se requiere un paquete de n
 | `lib/data/mock_data.dart` | Rutinas, ejercicios y opciones educativas iniciales. |
 | `lib/theme/` | Colores y estilos tipográficos. |
 
-`CalculateProgressSummaryUseCase` concentra el cálculo de sesiones, volumen e insignias y es consumido por Progreso. `WorkoutCompletionNotifier` define el contrato de notificación del dominio, implementado por `LocalNotificationService`; la pantalla Entrenar solicita el aviso solo después de guardar la sesión. No se usa un `ViewModel` por pantalla ni se afirma una Clean Architecture completa.
+`CalculateProgressSummaryUseCase` concentra el cálculo de sesiones, volumen e insignias y es consumido por el ViewModel de Progreso. `WorkoutCompletionNotifier` define el contrato de notificación del dominio, implementado por `LocalNotificationService`; el ViewModel de Entrenar solicita el aviso solo después de guardar la sesión. La migración aplica MVVM sin afirmar una Clean Architecture completa.
 
 ### 14.2 Rutas implementadas
 
