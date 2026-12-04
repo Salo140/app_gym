@@ -16,6 +16,7 @@ import 'package:proyecto_pm/data/repositories/workout_repository.dart';
 import 'package:proyecto_pm/models/saved_workout.dart';
 import 'package:proyecto_pm/models/saved_hydration_entry.dart';
 import 'package:proyecto_pm/models/workout_plan.dart';
+import 'package:proyecto_pm/domain/ports/workout_completion_notifier.dart';
 import 'package:proyecto_pm/main.dart';
 import 'package:proyecto_pm/screens/entrenar_screen.dart';
 import 'package:proyecto_pm/screens/category_detail_screen.dart';
@@ -25,6 +26,71 @@ import 'package:proyecto_pm/screens/plan_summary_screen.dart';
 import 'package:proyecto_pm/screens/progreso_screen.dart';
 
 void main() {
+  testWidgets('notifica cuando la sesión queda guardada', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final dataSource = _WorkoutCompletionDataSource();
+    final notifier = _RecordingWorkoutCompletionNotifier();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: EntrenarView(
+          onTabSelected: _noop,
+          ownerId: 'user-1',
+          workoutRepository: WorkoutRepository(localDataSource: dataSource),
+          completionNotifier: notifier,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.ensureVisible(find.text('Finalizar'));
+    await tester.tap(find.text('Finalizar'));
+    await tester.pump();
+    await tester.tap(find.text('Guardar y Cerrar'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(dataSource.savedSessions, hasLength(1));
+    expect(notifier.completedSessions, hasLength(1));
+    expect(notifier.completedSessions.single.ownerId, 'user-1');
+    expect(find.text('¡Entrenamiento registrado!'), findsOneWidget);
+  });
+
+  testWidgets('mantiene la sesión guardada si falla la notificación', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final dataSource = _WorkoutCompletionDataSource();
+    final notifier = _RecordingWorkoutCompletionNotifier()
+      ..failWithPermissionError = true;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: EntrenarView(
+          onTabSelected: _noop,
+          ownerId: 'user-1',
+          workoutRepository: WorkoutRepository(localDataSource: dataSource),
+          completionNotifier: notifier,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.ensureVisible(find.text('Finalizar'));
+    await tester.tap(find.text('Finalizar'));
+    await tester.pump();
+    await tester.tap(find.text('Guardar y Cerrar'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(dataSource.savedSessions, hasLength(1));
+    expect(find.text('¡Entrenamiento registrado!'), findsOneWidget);
+    expect(
+      find.textContaining('No se mostró la notificación:'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('el resumen de Progreso usa la cuenta y medidas reales', (
     tester,
   ) async {
@@ -483,6 +549,35 @@ class _ProgressDataSource extends Fake implements WorkoutLocalDataSource {
   @override
   Future<List<SavedWorkoutSession>> getSessions(String ownerId) async =>
       _sessions.where((session) => session.ownerId == ownerId).toList();
+}
+
+class _WorkoutCompletionDataSource extends Fake
+    implements WorkoutLocalDataSource {
+  final List<SavedWorkoutSession> savedSessions = [];
+
+  @override
+  Future<List<SavedWorkoutPlan>> getPlans(String ownerId) async => const [];
+
+  @override
+  Future<void> saveSession(
+    SavedWorkoutSession session, {
+    required bool synced,
+  }) async {
+    savedSessions.add(session);
+  }
+}
+
+class _RecordingWorkoutCompletionNotifier implements WorkoutCompletionNotifier {
+  final List<SavedWorkoutSession> completedSessions = [];
+  bool failWithPermissionError = false;
+
+  @override
+  Future<void> notifyWorkoutCompleted(SavedWorkoutSession session) async {
+    if (failWithPermissionError) {
+      throw StateError('El permiso para mostrar notificaciones fue rechazado.');
+    }
+    completedSessions.add(session);
+  }
 }
 
 class _EmptyWorkoutDataSource extends Fake implements WorkoutLocalDataSource {

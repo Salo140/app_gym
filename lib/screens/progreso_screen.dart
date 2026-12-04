@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/models.dart';
 import '../models/saved_workout.dart';
+import '../domain/use_cases/calculate_progress_summary.dart';
 import '../data/repositories/workout_repository.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
@@ -1380,19 +1381,12 @@ class _ProgresoViewState extends State<ProgresoView> {
         ? email.substring(0, email.indexOf('@'))
         : email;
     final athleteName = accountName.isEmpty ? 'Usuario' : accountName;
-    final totalVolume = sessions.fold<double>(
-      0,
-      (sum, session) => sum + session.volumeKg,
-    );
-    final unlockedBadges = [
-      1,
-      5,
-      10,
-    ].where((threshold) => sessions.length >= threshold).length;
-    final volumeLabel = '${_thousands(totalVolume.round())} kg';
-    final sessionLabel = sessions.length == 1
+    final summary = const CalculateProgressSummaryUseCase()(sessions);
+    final unlockedBadges = summary.unlockedBadgeCount;
+    final volumeLabel = '${_thousands(summary.totalVolumeKg.round())} kg';
+    final sessionLabel = summary.sessionCount == 1
         ? '1 sesión'
-        : '${sessions.length} sesiones';
+        : '${summary.sessionCount} sesiones';
     final badgeLabel = '$unlockedBadges/3';
     final shareText = [
       'Resumen de progreso GymMate',
@@ -1464,7 +1458,7 @@ class _ProgresoViewState extends State<ProgresoView> {
                     const SizedBox(height: 8),
                     _shareRow(
                       'Sesiones:',
-                      '${sessions.length}',
+                      '${summary.sessionCount}',
                       AppColors.secondaryLight,
                     ),
                     const SizedBox(height: 8),

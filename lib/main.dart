@@ -365,6 +365,7 @@ class _AppShellState extends State<AppShell> {
           onTabSelected: _setTab,
           ownerId: widget.authRepository.userId,
           workoutRepository: widget.workoutRepository,
+          completionNotifier: widget.notificationService,
         );
       case TabType.nutriguia:
         return NutriGuiaView(

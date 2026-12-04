@@ -14,13 +14,14 @@ Programación Móvil (IF2004), grupo 601.
 
 ## Requisitos
 
-- Flutter **3.47.7 stable**
-- Dart **3.13.5**
+- Versiones objetivo del curso: Flutter **3.47.7 stable** y Dart **3.13.5**.
 - Chrome, Android o iOS para ejecutar la app (navegador, emulador o dispositivo
   real).
 
-La restricción de Dart del proyecto es `^3.13.0`. El proyecto se valida con las
-versiones exactas indicadas arriba.
+La restricción de Dart del proyecto es `^3.13.0`. La validación ejecutada para
+esta revisión usó Flutter 3.50.1 y Dart 3.14.0; si la entrega exige las
+versiones objetivo exactas, repite `flutter test` y `flutter analyze` con esas
+versiones antes de presentarla.
 
 ## Ejecutar
 
@@ -120,9 +121,10 @@ máximo de 5 MB. No publiques reglas abiertas.
   `users/{uid}/profile/avatar.jpg`; Firestore conserva solo la ruta del objeto,
   nunca la ruta local del teléfono ni la URL de descarga. Sin Storage activo,
   el resto de la app sigue funcionando y la foto queda en el dispositivo.
-- **Notificaciones:** desde Perfil se puede enviar una notificación local de
-  prueba; Android/iOS solicitan permiso al usuario. No se envían notificaciones
-  push remotas.
+- **Notificaciones:** al guardar una sesión completada se intenta mostrar una
+  notificación local en Android/iOS; también hay una acción de prueba en Inicio
+  y Perfil. El sistema solicita permiso cuando hace falta. No se envían
+  notificaciones push remotas.
 - **API:** NutriGuía consulta el catálogo abierto de
   [Open Food Facts](https://world.openfoodfacts.org/). La búsqueda tiene un
   timeout de 8 segundos y sus resultados se guardan en la caché local para
@@ -162,6 +164,7 @@ release; el APK debug sí se puede usar para pruebas locales.
 ## Arquitectura
 
 - `lib/screens/` y `lib/widgets/`: presentación y componentes.
+- `lib/domain/`: casos de uso y contratos de notificaciones de dominio.
 - `lib/models/`: entidades y modelos de datos.
 - `lib/data/local/`: esquema y acceso SQLite.
 - `lib/data/remote/`: Firebase y Firestore.

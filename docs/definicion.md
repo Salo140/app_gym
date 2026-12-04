@@ -58,7 +58,7 @@ Desarrollar una aplicación móvil que permita organizar y realizar entrenamient
 | Equipo desarrollador | Diseña, implementa, prueba y mantiene la aplicación. |
 | Universidad y docentes | Evalúan el proyecto académico y su sustentación. |
 
-El MVP contempla un único rol de aplicación: Usuario. El login permite alternar entre iniciar sesión y crear cuenta; en este entregable la entrada es demostrativa y no autentica contra un servidor.
+El MVP contempla un único rol de aplicación: Usuario. Con Firebase configurado, el login permite crear una cuenta e iniciar sesión con correo y contraseña. Sin configuración Firebase, la aplicación ofrece explícitamente una cuenta local de demostración que no autentica ni sincroniza con la nube.
 
 ## 5. Alcance
 
@@ -239,14 +239,14 @@ Las imágenes de `docs/mockup/` corresponden a capturas del prototipo Flutter ac
 - Para cuentas reales, el equipo configura Firebase Authentication, Firestore y las reglas de `firestore.rules`; no se suben archivos locales de configuración ni credenciales privadas.
 - La búsqueda nueva en Open Food Facts y el primer inicio de sesión/registro requieren conexión; las búsquedas ya almacenadas, planes, sesiones y preferencias pueden consultarse sin ella.
 - La foto de perfil se puede seleccionar desde la galería, queda en almacenamiento local y se sube a Firebase Storage cuando el equipo configura el bucket. `storage.rules` restringe lectura y escritura al `uid` autenticado y limita imágenes a 5 MB.
-- Perfil incluye una notificación local de prueba en Android/iOS, con solicitud del permiso del sistema. No se implementa mensajería push remota.
+- Al guardar una sesión completada se intenta mostrar una notificación local en Android/iOS, con solicitud del permiso del sistema. Inicio y Perfil conservan una acción para probar las notificaciones manualmente. No se implementa mensajería push remota.
 - La app usa recomendaciones por reglas y contenido educativo; no afirma integrar un servicio de inteligencia artificial generativa.
 
 ## 14. Arquitectura técnica y navegación implementada
 
 ### 14.1 Entorno y organización
 
-Entorno verificado en desarrollo: Flutter 3.47.7 stable y Dart 3.13.5; el constraint del proyecto es `sdk: ^3.13.0`. Versiones resueltas en `pubspec.lock`:
+El constraint del proyecto es `sdk: ^3.13.0`. La validación de esta revisión se ejecutó en Flutter 3.50.1 y Dart 3.14.0; el equipo debe repetirla con Flutter 3.47.7 y Dart 3.13.5 si esas versiones son requisito de entrega. Versiones resueltas en `pubspec.lock`:
 
 | Paquete | Versión | Uso |
 |---|---|---|
@@ -255,7 +255,7 @@ Entorno verificado en desarrollo: Flutter 3.47.7 stable y Dart 3.13.5; el constr
 | `cloud_firestore` | 7.2.0 | Sincronización de planes y sesiones bajo el `uid`. |
 | `firebase_storage` | 14.1.0 | Subida y lectura de la foto de perfil del usuario. |
 | `image_picker` | 1.2.4 | Selección de una foto desde la galería. |
-| `flutter_local_notifications` | 22.3.3 | Notificación de prueba en Android/iOS. |
+| `flutter_local_notifications` | 22.3.3 | Notificaciones locales de sesión completada y prueba manual. |
 | `path_provider` | 2.1.6 | Conservación local de la foto en el directorio de soporte de la app. |
 | `sqflite` | 2.4.6 | Base de datos SQLite para datos locales y modo sin conexión. |
 | `http` | 1.6.0 | Cliente de Open Food Facts con timeout. |
@@ -268,6 +268,7 @@ Flutter provee Material y `Navigator`, por lo que no se requiere un paquete de n
 | Carpeta | Responsabilidad actual |
 |---|---|
 | `lib/screens/`, `lib/widgets/` | Presentación, formularios, navegación y estado de cada vista. |
+| `lib/domain/` | Casos de uso y contratos independientes de la interfaz y del plugin de notificaciones. |
 | `lib/models/` | Entidades y modelos serializables de planes y sesiones. |
 | `lib/data/local/` | Esquema SQLite y fuente local intercambiable del repositorio. |
 | `lib/data/remote/` | Firebase Authentication, configuración, Firestore y Storage. |
@@ -275,7 +276,7 @@ Flutter provee Material y `Navigator`, por lo que no se requiere un paquete de n
 | `lib/data/mock_data.dart` | Rutinas, ejercicios y opciones educativas iniciales. |
 | `lib/theme/` | Colores y estilos tipográficos. |
 
-No hay una capa separada de casos de uso/domain ni un `ViewModel` por pantalla; se mantiene una arquitectura de tres responsabilidades adecuada al tamaño actual, sin afirmar una Clean Architecture completa.
+`CalculateProgressSummaryUseCase` concentra el cálculo de sesiones, volumen e insignias y es consumido por Progreso. `WorkoutCompletionNotifier` define el contrato de notificación del dominio, implementado por `LocalNotificationService`; la pantalla Entrenar solicita el aviso solo después de guardar la sesión. No se usa un `ViewModel` por pantalla ni se afirma una Clean Architecture completa.
 
 ### 14.2 Rutas implementadas
 
@@ -291,7 +292,7 @@ No hay una capa separada de casos de uso/domain ni un `ViewModel` por pantalla; 
 | P-08 Progreso | `lib/screens/progreso_screen.dart` | Barra inferior de AppShell | Sesiones locales del usuario. |
 | P-09 Perfil | `lib/screens/perfil_screen.dart` | Barra inferior de AppShell | Identidad, preferencias y acción de cierre de sesión. |
 
-Cada vista principal tiene su propio `Scaffold`; `AppShell` conserva encabezado y navegación inferior. SQLite es la fuente local de planes, sesiones, preferencias y registros de hidratación; Firestore es opcional e intercambiable mediante `WorkoutCloudDataSource`. Al entrar con Firebase se reintentan escrituras pendientes y se descargan documentos del `uid` autenticado. Las preferencias se combinan por campo y los registros de hidratación usan IDs estables para que un reintento no duplique incrementos. Si la sincronización falla, `WorkoutRepository` notifica a `AppShell`, que mantiene visible un aviso de datos locales con acción para reintentar; el aviso se retira cuando la nube vuelve a sincronizarse. `NutritionRepository` consulta Open Food Facts, valida la respuesta JSON y usa `api_cache` cuando la red falla. `firestore.rules` exige autenticación y coincidencia de `request.auth.uid` con el dueño de la ruta y del documento.
+Cada vista principal tiene su propio `Scaffold`; `AppShell` conserva encabezado y navegación inferior. SQLite es la fuente local de planes, sesiones, preferencias y registros de hidratación; Firestore es opcional e intercambiable mediante `WorkoutCloudDataSource`. Al entrar con Firebase se reintentan escrituras pendientes y se descargan documentos del `uid` autenticado. Las preferencias se combinan por campo y los registros de hidratación usan IDs estables para que un reintento no duplique incrementos. Si la sincronización falla, `WorkoutRepository` notifica a `AppShell`, que mantiene visible un aviso de datos locales con acción para reintentar; el aviso se retira cuando la nube vuelve a sincronizarse. `NutritionRepository` consulta Open Food Facts, valida la respuesta JSON y usa `api_cache` cuando la red falla. Progreso calcula sus métricas mediante un caso de uso de dominio; al guardar una sesión, Entrenar solicita una notificación local mediante el contrato de dominio. `firestore.rules` exige autenticación y coincidencia de `request.auth.uid` con el dueño de la ruta y del documento.
 
 La app muestra un estado de demostración si no se pasan opciones Firebase por `--dart-define-from-file`. La configuración de un proyecto real y la prueba en un dispositivo/emulador deben completarse antes de la sustentación.
 
@@ -303,7 +304,7 @@ La app muestra un estado de demostración si no se pasan opciones Firebase por `
 | Perfil, objetivos y preferencias permitidas (nombre, nivel, objetivo, descanso, alertas y unidad) | Firestore `users/{uid}/profile/settings`, con reglas de propietario y campos permitidos. | SQLite `preferences`, particionado por `owner_id` y estado de sincronización. | Los cambios se guardan localmente, se muestran con el aviso persistente y se reintentan al recuperar conexión; las selecciones del plato siguen siendo locales. |
 | Hidratación | Firestore `users/{uid}/hydration_entries`; un documento por incremento con ID estable. | SQLite `hydration_entries`, con `owner_id`, fecha, cantidad y estado de sincronización. | Se registra y contabiliza localmente por día; cada entrada pendiente se reintenta sin duplicar litros. Los totales antiguos se migran como un registro fechado durante la actualización de la base. |
 | Foto de perfil | Firebase Storage `users/{uid}/profile/avatar.jpg`; Firestore conserva solo la ruta del objeto en el documento de perfil. Reglas de Storage validan propietario, tipo y tamaño. | Copia en el directorio privado de la app; ruta local y URL de descarga permanecen en preferencias SQLite. | La foto local permanece disponible; una nueva carga remota requiere conexión. |
-| Notificación de prueba | No aplica. | Notificación local del sistema operativo; no se guarda contenido personal. | El usuario puede enviar la prueba sin conexión si concede permiso al sistema. |
+| Notificación de sesión completada y prueba manual | No aplica. | Notificación local del sistema operativo; no se guarda contenido personal. | Al guardar una sesión se intenta notificar sin conexión si se concede permiso; Inicio y Perfil también permiten enviar una prueba manual. |
 | Planes personalizados | Firestore `users/{uid}/plans`, con reglas de propietario. | SQLite `workout_plans`, marcado como sincronizado o pendiente. | Se pueden crear y consultar; si Firebase no responde, se muestra un aviso persistente de datos locales y se reintenta desde el aviso o al volver a abrir la app. |
 | Sesiones y series | Firestore `users/{uid}/sessions`, con reglas de propietario. | SQLite `workout_sessions`; incluye los detalles JSON de series. | Se pueden guardar y revisar sin red; los cambios pendientes quedan identificados por el aviso persistente y se reintentan. |
 | Catálogo Open Food Facts | API pública; no se envían datos de cuenta a la API. | SQLite `api_cache`, indexada por término de búsqueda. | Se muestran las últimas respuestas guardadas para el mismo término; una búsqueda nunca guardada presenta un error claro. |
@@ -320,8 +321,8 @@ La tabla siguiente se basa solo en autores y commits visibles en el historial de
 
 | Integrante | Aportes respaldados por Git | Evidencia |
 |---|---|---|
-| Vanessa Ospina | Integración de planes personalizados, pruebas de widgets, navegación y mockups. | [de02ba1](https://github.com/Salo140/Proyecto_PM/commit/de02ba1), [d684947](https://github.com/Salo140/Proyecto_PM/commit/d684947), [fbc17f1](https://github.com/Salo140/Proyecto_PM/commit/fbc17f1), [2e4959d](https://github.com/Salo140/Proyecto_PM/commit/2e4959d). |
-| Salome Caicedo | Implementación inicial, pantallas principales y presentación del proyecto. | [ca6f8b9](https://github.com/Salo140/Proyecto_PM/commit/ca6f8b9), [84577f4](https://github.com/Salo140/Proyecto_PM/commit/84577f4), [9893379](https://github.com/Salo140/Proyecto_PM/commit/9893379), [d0aa2cb](https://github.com/Salo140/Proyecto_PM/commit/d0aa2cb). |
+| Vanessa Ospina | Integración de planes personalizados, pruebas de widgets, navegación y mockups. | [de02ba1](https://github.com/Salo140/app_gym/commit/de02ba1), [d684947](https://github.com/Salo140/app_gym/commit/d684947), [fbc17f1](https://github.com/Salo140/app_gym/commit/fbc17f1), [2e4959d](https://github.com/Salo140/app_gym/commit/2e4959d). |
+| Salome Caicedo | Implementación inicial, pantallas principales y presentación del proyecto. | [ca6f8b9](https://github.com/Salo140/app_gym/commit/ca6f8b9), [84577f4](https://github.com/Salo140/app_gym/commit/84577f4), [9893379](https://github.com/Salo140/app_gym/commit/9893379), [d0aa2cb](https://github.com/Salo140/app_gym/commit/d0aa2cb). |
 
 Estos commits acreditan aportes anteriores del proyecto, no la implementación descrita en esta versión. Los commits asistidos por IA requieren revisión y explicación del equipo; no se atribuyen aquí como trabajo individual de Vanessa o Salome. Antes de entregar, registren en esta tabla los PR y commits nuevos de cada integrante y aseguren que cada persona haya realizado una contribución funcional propia y revisable.
 
@@ -331,6 +332,7 @@ Estos commits acreditan aportes anteriores del proyecto, no la implementación d
 |---|---|---|
 | 25-09-2026 | Definición formal del entregable 1 y correspondencia inicial con el prototipo. | Equipo GymMate |
 | 20-11-2026 | Implementación de SQLite, autenticación/sincronización opcional con Firebase, catálogo API, foto local/Storage, notificación de prueba, métricas reales, pruebas y guía de firma Android. | GitHub Copilot como apoyo; revisión del equipo pendiente. |
+| 04-12-2026 | Se conectó la notificación local con el guardado de sesiones, se añadió el cálculo de Progreso como caso de uso y se actualizaron las instrucciones y el mapa de arquitectura. | GitHub Copilot como apoyo; revisión del equipo pendiente. |
 
 ## Referencias
 

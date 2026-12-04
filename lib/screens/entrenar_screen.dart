@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../data/mock_data.dart';
 import '../data/repositories/workout_repository.dart';
+import '../domain/ports/workout_completion_notifier.dart';
 import '../models/models.dart';
 import '../models/saved_workout.dart';
 import '../theme/app_colors.dart';
@@ -21,11 +23,13 @@ class EntrenarView extends StatefulWidget {
     required this.onTabSelected,
     this.ownerId,
     this.workoutRepository,
+    this.completionNotifier,
   });
 
   final ValueChanged<TabType> onTabSelected;
   final String? ownerId;
   final WorkoutRepository? workoutRepository;
+  final WorkoutCompletionNotifier? completionNotifier;
 
   @override
   State<EntrenarView> createState() => _EntrenarViewState();
@@ -1771,6 +1775,28 @@ class _EntrenarViewState extends State<EntrenarView> {
             'Sesión guardada en el dispositivo; sincronización pendiente'
                 '${result.syncError == null ? '.' : ': ${result.syncError}'}',
         };
+        final notifier = widget.completionNotifier;
+        if (notifier != null) {
+          try {
+            await notifier.notifyWorkoutCompleted(session);
+          } on StateError catch (error) {
+            _completionMessage =
+                '$_completionMessage No se mostró la notificación: '
+                '${error.message}';
+          } on UnsupportedError {
+            _completionMessage =
+                '$_completionMessage Las notificaciones no están disponibles '
+                'en esta plataforma.';
+          } on PlatformException catch (error) {
+            _completionMessage =
+                '$_completionMessage No se pudo mostrar la notificación: '
+                '${error.message ?? error.code}.';
+          } on MissingPluginException {
+            _completionMessage =
+                '$_completionMessage No se pudo iniciar el servicio de '
+                'notificaciones.';
+          }
+        }
       } on DatabaseException {
         if (!mounted) return;
         showGymToast(
