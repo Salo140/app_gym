@@ -59,6 +59,38 @@
         grid-template-columns: 1fr;
       }
 
+      .slide.canva-slide {
+        grid-template-columns: 1fr;
+        align-content: start;
+        gap: 16px;
+        min-height: auto;
+        aspect-ratio: auto;
+      }
+
+      .canva-embed {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        overflow: hidden;
+        border: 1px solid #344348;
+        border-radius: 12px;
+        background: #080d11;
+        box-shadow: 0 16px 48px #0008;
+      }
+
+      .canva-embed iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+
+      .canva-open {
+        color: #a4f177;
+        font-weight: 700;
+      }
+
       .eyebrow {
         margin: 0 0 14px;
         color: #a4f177;
@@ -246,8 +278,9 @@
           max-height: 310px;
         }
 
-        .controls a {
-          display: none;
+        .controls {
+          flex-wrap: wrap;
+          justify-content: center;
         }
       }
     </style>
@@ -492,17 +525,44 @@
         </div>
       </section>
 
+      <section class="slide canva-slide" aria-label="Presentación de Canva">
+        <div>
+          <p class="eyebrow">10 · Presentación completa</p>
+          <h2>GymMate en <span class="accent">Canva</span></h2>
+          <p>
+            Puedes ver la presentación aquí o abrirla directamente en Canva.
+          </p>
+          <div class="canva-embed">
+            <iframe
+              src="https://www.canva.com/design/DAHc0PBUB5Y/sRhCh99ps9V8G9Ks8OIVyQ/view?embed"
+              title="Presentación de GymMate en Canva"
+              allow="fullscreen"
+            ></iframe>
+          </div>
+          <p>
+            <a
+              class="canva-open"
+              href="https://www.canva.com/design/DAHc0PBUB5Y/sRhCh99ps9V8G9Ks8OIVyQ/view?utm_content=DAHc0PBUB5Y&amp;utm_campaign=designshare&amp;utm_medium=embeds&amp;utm_source=link"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Abrir presentación en Canva
+            </a>
+          </p>
+        </div>
+      </section>
+
       <nav class="controls" aria-label="Controles de diapositivas">
         <button id="previous" type="button" aria-label="Diapositiva anterior">
           ← Anterior
         </button>
         <span class="counter" id="counter" aria-live="polite"></span>
         <a
-          href="https://www.canva.com/design/DAHWQUMaPS4/WWCURKjGEKToTMt73wXZpw/view?utm_content=DAHWQUMaPS4&amp;utm_campaign=designshare&amp;utm_medium=embeds&amp;utm_source=link"
+          href="https://www.canva.com/design/DAHc0PBUB5Y/sRhCh99ps9V8G9Ks8OIVyQ/view?utm_content=DAHc0PBUB5Y&amp;utm_campaign=designshare&amp;utm_medium=embeds&amp;utm_source=link"
           target="_blank"
           rel="noopener noreferrer"
         >
-          Abrir versión Canva
+          Abrir en Canva
         </a>
         <button id="next" type="button" aria-label="Diapositiva siguiente">
           Siguiente →
